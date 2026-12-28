@@ -1,0 +1,5 @@
+asgiref==3.14.0
+Django==5.2.20
+packaging==26.4
+sqlparse==0.6.1
+wheel==0.48.0

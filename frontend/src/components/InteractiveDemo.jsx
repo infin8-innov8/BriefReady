@@ -81,7 +81,7 @@ export default function InteractiveDemo() {
   }
 
   return (
-    <div className="overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg">
+    <div className="overflow-hidden rounded-[28px] border border-line bg-surface soft-shadow-lg">
       <div className="flex flex-col gap-3 border-b border-line bg-soft/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
         <div className="flex items-center gap-2.5">
           <span className="h-2.5 w-2.5 rounded-full bg-confirmed status-pulse" />
@@ -90,13 +90,13 @@ export default function InteractiveDemo() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy ring-1 ring-line">
+          <span className="rounded-full bg-surface px-3 py-1 text-xs font-semibold text-strong ring-1 ring-line">
             {sample.tag}
           </span>
           <button
             type="button"
             onClick={nextSample}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-blue ring-1 ring-line transition hover:bg-blue hover:text-white hover:ring-blue focus-visible:outline-none"
+            className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-bold text-blue ring-1 ring-line transition hover:bg-primary-hover hover:text-white hover:ring-blue focus-visible:outline-none"
           >
             <ArrowClockwise size={14} weight="bold" />
             Load another sample
@@ -111,14 +111,14 @@ export default function InteractiveDemo() {
               <p className="text-xs font-bold uppercase tracking-[0.15em] text-muted">
                 Original client message
               </p>
-              <p className="mt-1 text-sm font-semibold text-navy">{sample.label}</p>
+              <p className="mt-1 text-sm font-semibold text-strong">{sample.label}</p>
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-white text-xs font-bold text-teal">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-xs font-bold text-teal">
               {sampleIndex + 1}/{samples.length}
             </div>
           </div>
 
-          <blockquote className="rounded-[20px] rounded-tl-md border border-line bg-white p-5 text-[15px] leading-7 text-ink soft-shadow sm:text-base">
+          <blockquote className="rounded-[20px] rounded-tl-md border border-line bg-surface p-5 text-[15px] leading-7 text-ink soft-shadow sm:text-base">
             <MessageWithHighlight text={sample.original} quote={activeQuote} />
           </blockquote>
 
@@ -160,8 +160,8 @@ export default function InteractiveDemo() {
                   aria-pressed={activeTab === tab.id}
                   className={`rounded-lg px-3 py-2 text-xs font-bold transition sm:text-[13px] ${
                     activeTab === tab.id
-                      ? 'bg-white text-navy shadow-sm'
-                      : 'text-muted hover:text-navy'
+                      ? 'bg-surface text-strong shadow-sm'
+                      : 'text-muted hover:text-strong'
                   }`}
                 >
                   {tab.label}
@@ -171,7 +171,7 @@ export default function InteractiveDemo() {
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-2 text-xs font-bold text-navy transition hover:border-teal hover:text-teal"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal"
             >
               {copied ? <Check size={15} weight="bold" /> : <Copy size={15} />}
               {copied ? 'Copied' : 'Copy'}
@@ -194,11 +194,11 @@ export default function InteractiveDemo() {
                         onClick={() => setActiveQuote(item.quote)}
                         className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                           activeQuote === item.quote
-                            ? 'border-confirmed bg-white shadow-sm'
-                            : 'border-transparent bg-white/75 hover:border-confirmed/35'
+                            ? 'border-confirmed bg-surface shadow-sm'
+                            : 'border-transparent bg-surface/75 hover:border-confirmed/35'
                         }`}
                       >
-                        <span className="font-semibold text-navy">{item.label}:</span>{' '}
+                        <span className="font-semibold text-strong">{item.label}:</span>{' '}
                         <span className="text-muted">“{item.quote}”</span>
                       </button>
                     ))}
@@ -218,12 +218,12 @@ export default function InteractiveDemo() {
                         onClick={() => setActiveQuote(item.quote)}
                         className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                           activeQuote === item.quote
-                            ? 'border-unclear bg-white shadow-sm'
-                            : 'border-transparent bg-white/75 hover:border-unclear/35'
+                            ? 'border-unclear bg-surface shadow-sm'
+                            : 'border-transparent bg-surface/75 hover:border-unclear/35'
                         }`}
                       >
                         <p>
-                          <span className="font-semibold text-navy">{item.label}:</span>{' '}
+                          <span className="font-semibold text-strong">{item.label}:</span>{' '}
                           <span className="text-muted">“{item.quote}”</span>
                         </p>
                         <p className="mt-1 text-xs leading-5 text-unclear">{item.why}</p>
@@ -314,7 +314,7 @@ export default function InteractiveDemo() {
                     key={q.text}
                     className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3"
                   >
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-bold text-white">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">
                       {index + 1}
                     </span>
                     <div>

@@ -6,8 +6,13 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path('', views.home, name='home'),
     path('admin/', admin.site.urls),
     path('api/health/', views.health_check, name='health_check'),
+    path('health', views.health_check, name='health'),
+    path('health/', views.health_check, name='health_slash'),
+    path('v1/models', views.models_list, name='models_list'),
+    path('v1/models/', views.models_list, name='models_list_slash'),
     path('api/auth/register/', views.register, name='register'),
     path('api/auth/login/', views.login, name='login'),
     path('api/auth/me/', views.me, name='me'),

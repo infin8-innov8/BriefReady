@@ -9,7 +9,7 @@ decisions, and suggests prioritised questions to ask before quoting a price.
 - **Frontend:** React 18, Vite 6, Tailwind CSS 4, Phosphor Icons, Fontsource fonts
 - **Backend:** Django 5.2, OpenAI Python SDK, NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`)
 - **Permanent storage:** PostgreSQL for accounts, saved client requests, and saved analyses
-- **Email OTP:** Gmail SMTP delivers 6-digit verification codes for signup and every sign-in
+- **Email:** Gmail SMTP delivers 6-digit verification codes for signup and every sign-in, plus a branded welcome email after signup is verified
 - **Temporary storage:** Redis with a 24-hour TTL for active client-message timelines
 - **Background jobs:** Celery worker with Redis broker/result backend for slow LLM calls
 
@@ -18,7 +18,7 @@ decisions, and suggests prioritised questions to ask before quoting a price.
 ```text
 BriefReady/
 ├── BriefReady/          Django project, models, API views, Redis sessions, Celery tasks
-├── .frontendcode/       React/Vite frontend
+├── frontend/            React/Vite frontend
 ├── documentation/       Project planning and presentation materials
 ├── requirements.txt     Python dependencies
 ├── .env.example         Required environment variables (copy to .env)
@@ -58,7 +58,7 @@ celery -A BriefReady worker --loglevel=info
 ### Frontend
 
 ```bash
-cd .frontendcode
+cd frontend
 npm install
 cp .env.example .env
 npm run dev
@@ -85,6 +85,7 @@ The frontend runs at `http://127.0.0.1:5173`. In development it calls
 - `OTP_RESEND_COOLDOWN_SECONDS`: minimum wait between code sends (default `60`)
 - `OTP_MAX_ATTEMPTS`: wrong-code attempts before a new code is required (default `5`)
 - `AUTH_TOKEN_TTL_DAYS`: bearer-token lifetime (default `30`)
+- `FRONTEND_URL`: where the Django root `/` redirects (default `http://127.0.0.1:5173`)
 - `CORS_ALLOWED_ORIGINS`: optional comma-separated list of extra frontend origins
 - `LOG_LEVEL`: standard logging level for web and worker processes (default `INFO`)
 - `LOG_FILE`: shared log file path for web and worker processes (default `logs/briefready.log`)
@@ -94,7 +95,8 @@ Never commit `.env` files or API keys.
 
 ## API Endpoints
 
-- `GET /api/health/` — health check; reports whether the LLM key is configured
+- `GET /health` and `GET /api/health/` — health check; reports whether the LLM key is configured
+- `GET /v1/models` — read-only OpenAI-compatible model metadata for health probes
 - `POST /api/auth/register/` — validate signup details, create an inactive account, and email a signup OTP
 - `POST /api/auth/login/` — validate email/password and email a sign-in OTP
 - `POST /api/auth/verify-otp/` — verify `{ email, purpose, code }`; activates signup accounts and returns `{ token, user }`

@@ -199,15 +199,15 @@ export default function StartPage({
     <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32 lg:pb-28 lg:pt-36">
       <div className="pointer-events-none absolute inset-0">
         <div className="paper-grid absolute inset-x-0 top-0 h-[420px] opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-        <div className="absolute -right-32 top-24 h-[440px] w-[440px] rounded-full bg-[#d8eef2] blur-3xl opacity-60" />
-        <div className="absolute -left-24 top-64 h-[320px] w-[320px] rounded-full bg-[#fff0cf] blur-3xl opacity-50" />
+        <div className="absolute -right-32 top-24 h-[440px] w-[440px] rounded-full bg-glow-teal blur-3xl opacity-60" />
+        <div className="absolute -left-24 top-64 h-[320px] w-[320px] rounded-full bg-glow-amber blur-3xl opacity-50" />
       </div>
 
       <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
         <button
           type="button"
           onClick={onGoHome}
-          className="inline-flex items-center gap-2 text-sm font-bold text-muted transition hover:text-navy"
+          className="inline-flex items-center gap-2 text-sm font-bold text-muted transition hover:text-strong"
         >
           <ArrowLeft size={16} weight="bold" />
           Back to home
@@ -215,12 +215,12 @@ export default function StartPage({
 
         <div className="mt-7 grid gap-8 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10">
           <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+            <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-surface/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
               <Sparkle size={13} weight="fill" />
               Step 1 of 3 · New request
             </div>
 
-            <h1 className="mt-5 max-w-[680px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[54px] lg:text-[60px] text-balance">
+            <h1 className="mt-5 max-w-[680px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-strong sm:text-[54px] lg:text-[60px] text-balance">
               Paste the client’s{' '}
               <span className="relative inline-block text-teal">
                 exact request.
@@ -236,7 +236,7 @@ export default function StartPage({
 
             <form
               onSubmit={handleSubmit}
-              className="mt-8 rounded-[28px] border border-line bg-white p-5 soft-shadow sm:p-7"
+              className="mt-8 rounded-[28px] border border-line bg-surface p-5 soft-shadow sm:p-7"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
@@ -260,7 +260,7 @@ export default function StartPage({
                   if (error) setError('')
                 }}
                 placeholder="Paste the client’s message here — for example: “Hi, can you build a modern website for my bakery quickly?”"
-                className="mt-3 min-h-[250px] w-full resize-y rounded-2xl border border-line bg-paper/70 p-4 text-[15px] leading-7 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:bg-white focus:ring-2 focus:ring-teal/15 sm:p-5 sm:text-base"
+                className="mt-3 min-h-[250px] w-full resize-y rounded-2xl border border-line bg-paper/70 p-4 text-[15px] leading-7 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15 sm:p-5 sm:text-base"
               />
 
               {error && (
@@ -280,7 +280,7 @@ export default function StartPage({
                       key={sample.id}
                       type="button"
                       onClick={() => useSample(sample)}
-                      className="rounded-full border border-line bg-paper px-3.5 py-2 text-xs font-bold text-navy transition hover:border-teal/40 hover:bg-soft hover:text-teal"
+                      className="rounded-full border border-line bg-paper px-3.5 py-2 text-xs font-bold text-strong transition hover:border-teal/40 hover:bg-soft hover:text-teal"
                     >
                       {sample.label}
                     </button>
@@ -291,7 +291,7 @@ export default function StartPage({
               <div className="mt-6 flex flex-col gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="submit"
-                  className="group inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition duration-300 hover:-translate-y-0.5 hover:bg-blue"
+                  className="group inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition duration-300 hover:-translate-y-0.5 hover:bg-primary-hover"
                 >
                   Review request
                   <ArrowRight
@@ -308,7 +308,7 @@ export default function StartPage({
                   className={`inline-flex items-center justify-center gap-2 rounded-full border px-5 py-3 text-sm font-bold transition ${
                     saved
                       ? 'cursor-default border-confirmed/25 bg-confirmed-bg text-confirmed'
-                      : 'border-line bg-white text-navy hover:border-teal/50 hover:bg-soft'
+                      : 'border-line bg-surface text-strong hover:border-teal/50 hover:bg-soft'
                   }`}
                 >
                   {user ? (
@@ -346,7 +346,7 @@ export default function StartPage({
           </div>
 
           <aside className="space-y-5">
-            <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+            <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
               <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">
                 What happens next
               </p>
@@ -354,13 +354,13 @@ export default function StartPage({
                 {[
                   {
                     icon: Quotes,
-                    tone: 'bg-[#eaf1fb] text-blue',
+                    tone: 'bg-blue-tint text-blue',
                     title: 'Exact words stay visible',
                     text: 'Your pasted message stays beside the review, so every finding is easy to check against the source.',
                   },
                   {
                     icon: ListChecks,
-                    tone: 'bg-[#eef7f3] text-confirmed',
+                    tone: 'bg-confirmed-tint text-confirmed',
                     title: 'Confirmed, Unclear, Missing',
                     text: 'Each point gets a clear status with a quote or a plain-English reason for why it needs attention.',
                   },
@@ -380,7 +380,7 @@ export default function StartPage({
                         <Icon size={20} weight="duotone" />
                       </span>
                       <div>
-                        <p className="text-sm font-bold text-navy">
+                        <p className="text-sm font-bold text-strong">
                           <span className="mr-1.5 text-xs font-bold text-muted/70">
                             {index + 1}.
                           </span>
@@ -395,13 +395,13 @@ export default function StartPage({
             </div>
 
             {user ? (
-              <div className="rounded-[28px] border border-teal/20 bg-[#eef8f8] p-6">
+              <div className="rounded-[28px] border border-teal/20 bg-teal-tint p-6">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal text-sm font-bold text-white">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-solid text-sm font-bold text-white">
                     {getInitials(user)}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-navy">{user.name}</p>
+                    <p className="truncate text-sm font-bold text-strong">{user.name}</p>
                     <p className="truncate text-xs text-muted">{user.email}</p>
                   </div>
                 </div>
@@ -411,11 +411,11 @@ export default function StartPage({
                 </p>
               </div>
             ) : (
-              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+              <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-soft text-teal">
                   <FileText size={22} weight="duotone" />
                 </span>
-                <h2 className="mt-4 font-display text-[26px] font-semibold leading-tight text-navy">
+                <h2 className="mt-4 font-display text-[26px] font-semibold leading-tight text-strong">
                   You can keep going as a guest.
                 </h2>
                 <p className="mt-3 text-sm leading-6 text-muted">
@@ -425,7 +425,7 @@ export default function StartPage({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('signup')}
-                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-navy px-5 py-3 text-sm font-bold text-white transition hover:bg-blue"
+                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
                 >
                   Sign in or create account
                   <ArrowRight size={16} weight="bold" />
@@ -434,7 +434,7 @@ export default function StartPage({
             )}
 
             {user && (
-              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+              <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
                 <div className="flex items-center justify-between gap-3">
                   <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
                     <ClockCounterClockwise size={17} className="text-teal" />
@@ -472,11 +472,11 @@ export default function StartPage({
                         className="block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
                       >
                         <span className="flex items-start justify-between gap-2">
-                          <span className="line-clamp-2 text-sm font-bold leading-5 text-navy">
+                          <span className="line-clamp-2 text-sm font-bold leading-5 text-strong">
                             {chat.name}
                           </span>
                           {chat.messageCount > 1 && (
-                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-muted ring-1 ring-line">
+                            <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-muted ring-1 ring-line">
                               {chat.messageCount} messages
                             </span>
                           )}
@@ -496,7 +496,7 @@ export default function StartPage({
             )}
 
             {!user && activeChat && (
-              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+              <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
                 <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
                   <ChatCircleDots size={17} className="text-teal" />
                   Current temporary chat
@@ -507,7 +507,7 @@ export default function StartPage({
                   aria-label={`Open chat ${activeChat.name}`}
                   className="mt-4 block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
                 >
-                  <span className="line-clamp-2 block text-sm font-bold leading-5 text-navy">
+                  <span className="line-clamp-2 block text-sm font-bold leading-5 text-strong">
                     {activeChat.name}
                   </span>
                   <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted">
@@ -521,7 +521,7 @@ export default function StartPage({
             )}
 
             {user && (
-              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+              <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
                 <div className="flex items-center justify-between gap-3">
                   <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
                     <ClockCounterClockwise size={17} className="text-teal" />

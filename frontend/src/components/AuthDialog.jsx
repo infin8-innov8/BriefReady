@@ -205,13 +205,13 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-dialog-title"
-        className="relative my-6 w-full max-w-md rounded-[28px] border border-line bg-paper p-6 shadow-[0_30px_90px_-25px_rgba(16,38,61,0.55)] sm:p-8"
+        className="relative my-6 w-full max-w-md rounded-[28px] border border-line bg-surface p-6 shadow-[0_30px_90px_-25px_rgba(16,38,61,0.55)] dark:shadow-[0_30px_90px_-25px_rgba(0,0,0,0.75)] sm:p-8"
       >
         <button
           type="button"
           aria-label="Close"
           onClick={handleClose}
-          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-white text-muted transition hover:text-navy"
+          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-muted transition hover:text-strong"
         >
           <X size={17} weight="bold" />
         </button>
@@ -221,7 +221,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
         </span>
         <h2
           id="auth-dialog-title"
-          className="mt-4 font-display text-[32px] font-semibold leading-[1.08] tracking-[-0.025em] text-navy"
+          className="mt-4 font-display text-[32px] font-semibold leading-[1.08] tracking-[-0.025em] text-strong"
         >
           {heading}
         </h2>
@@ -246,7 +246,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
             <button
               type="button"
               onClick={handleClose}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy px-5 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3.5 text-sm font-bold text-white transition hover:bg-primary-hover"
             >
               Continue to BriefReady
               <ArrowRight size={16} weight="bold" />
@@ -271,7 +271,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                     if (error) setError('')
                   }}
                   placeholder="000000"
-                  className="mt-1.5 w-full rounded-xl border border-line bg-white px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] text-navy outline-none transition placeholder:text-muted/30 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                  className="mt-1.5 w-full rounded-xl border border-line bg-surface px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] text-strong outline-none transition placeholder:text-muted/30 focus:border-teal focus:ring-2 focus:ring-teal/15"
                 />
               </label>
 
@@ -279,7 +279,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                 <button
                   type="button"
                   onClick={handleChangeEmail}
-                  className="font-bold text-muted underline-offset-2 transition hover:text-navy hover:underline"
+                  className="font-bold text-muted underline-offset-2 transition hover:text-strong hover:underline"
                 >
                   Use a different email
                 </button>
@@ -311,7 +311,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                       value={name}
                       onChange={(event) => setName(event.target.value)}
                       placeholder="Your name"
-                      className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                      className="w-full rounded-xl border border-line bg-surface py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
                     />
                   </span>
                 </label>
@@ -330,7 +330,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="you@example.com"
-                    className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                    className="w-full rounded-xl border border-line bg-surface py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
                   />
                 </span>
               </label>
@@ -348,7 +348,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     placeholder="At least 6 characters"
-                    className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                    className="w-full rounded-xl border border-line bg-surface py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
                   />
                 </span>
               </label>
@@ -369,7 +369,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                       value={confirmPassword}
                       onChange={(event) => setConfirmPassword(event.target.value)}
                       placeholder="Re-enter your password"
-                      className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                      className="w-full rounded-xl border border-line bg-surface py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
                     />
                   </span>
                 </label>
@@ -394,7 +394,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy px-5 py-3.5 text-sm font-bold text-white transition hover:bg-blue disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3.5 text-sm font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting
               ? 'Please wait…'

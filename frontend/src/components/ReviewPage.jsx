@@ -30,7 +30,7 @@ function defaultChatName(messages) {
   const firstText =
     messages.find((message) => typeof message?.text === 'string' && message.text.trim())?.text ||
     ''
-  const collapsed = ' '.join(firstText.split())
+  const collapsed = firstText.split(/\s+/).join(' ')
   if (collapsed.length <= MAX_CHAT_NAME_CHARS) return collapsed
   return `${collapsed.slice(0, MAX_CHAT_NAME_CHARS - 1).trimEnd()}…`
 }
@@ -39,8 +39,8 @@ function Backdrop() {
   return (
     <div className="pointer-events-none absolute inset-0">
       <div className="paper-grid absolute inset-x-0 top-0 h-[360px] opacity-35 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-      <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-[#d8eef2] blur-3xl opacity-55" />
-      <div className="absolute -left-24 top-64 h-[300px] w-[300px] rounded-full bg-[#fff0cf] blur-3xl opacity-45" />
+      <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-glow-teal blur-3xl opacity-55" />
+      <div className="absolute -left-24 top-64 h-[300px] w-[300px] rounded-full bg-glow-amber blur-3xl opacity-45" />
     </div>
   )
 }
@@ -215,7 +215,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
   }
 
   return (
-    <article className="rounded-2xl border border-line bg-white p-4 soft-shadow">
+    <article className="rounded-2xl border border-line bg-surface p-4 soft-shadow">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">
@@ -231,7 +231,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
             <button
               type="button"
               onClick={cancelEditing}
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold text-muted transition hover:text-navy"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-bold text-muted transition hover:text-strong"
             >
               <X size={13} weight="bold" />
               Cancel
@@ -239,7 +239,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
             <button
               type="button"
               onClick={saveEdit}
-              className="inline-flex items-center gap-1.5 rounded-full bg-navy px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-blue"
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-primary-hover"
             >
               <Check size={13} weight="bold" />
               Save
@@ -249,7 +249,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
           <button
             type="button"
             onClick={beginEditing}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:bg-soft"
           >
             <PencilSimple size={13} />
             Edit
@@ -268,7 +268,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
             }}
             rows={5}
             aria-label={`Edit message ${index + 1}`}
-            className="mt-3 w-full resize-y rounded-xl border border-teal/40 bg-paper/70 p-3.5 text-sm leading-6 text-ink outline-none focus:border-teal focus:bg-white focus:ring-2 focus:ring-teal/15"
+            className="mt-3 w-full resize-y rounded-xl border border-teal/40 bg-paper/70 p-3.5 text-sm leading-6 text-ink outline-none focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
             <span className={editError ? 'font-semibold text-missing' : ''}>
@@ -415,11 +415,11 @@ export default function ReviewPage({
       <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32">
         <Backdrop />
         <div className="relative mx-auto max-w-2xl px-5 sm:px-8">
-          <div className="rounded-[28px] border border-line bg-white p-8 text-center soft-shadow sm:p-10">
+          <div className="rounded-[28px] border border-line bg-surface p-8 text-center soft-shadow sm:p-10">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/10 text-teal">
               <Sparkle size={22} weight="fill" />
             </span>
-            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-navy sm:text-4xl">
+            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-strong sm:text-4xl">
               Restoring your review…
             </h1>
             <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
@@ -436,11 +436,11 @@ export default function ReviewPage({
       <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32">
         <Backdrop />
         <div className="relative mx-auto max-w-2xl px-5 sm:px-8">
-          <div className="rounded-[28px] border border-line bg-white p-8 text-center soft-shadow sm:p-10">
+          <div className="rounded-[28px] border border-line bg-surface p-8 text-center soft-shadow sm:p-10">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/10 text-teal">
               <Sparkle size={22} weight="fill" />
             </span>
-            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-navy sm:text-4xl">
+            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-strong sm:text-4xl">
               No client message yet.
             </h1>
             <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
@@ -449,7 +449,7 @@ export default function ReviewPage({
             <button
               type="button"
               onClick={onStartNew}
-              className="group mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
+              className="group mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 text-sm font-bold text-white transition hover:bg-primary-hover"
             >
               Paste a request
               <ArrowRight
@@ -471,7 +471,7 @@ export default function ReviewPage({
       <div className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col px-5 sm:px-8 lg:min-h-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+            <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-teal/20 bg-surface/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
               <Sparkle size={13} weight="fill" />
               Review
             </div>
@@ -491,7 +491,7 @@ export default function ReviewPage({
                   if (!chatName.trim()) onChatNameChange(defaultChatName(safeMessages))
                 }}
                 placeholder="Name this chat"
-                className="w-full max-w-xl truncate rounded-full border border-line bg-white/85 py-2 pl-8 pr-3.5 text-sm font-bold text-navy outline-none transition placeholder:text-muted/60 focus:border-teal focus:bg-white focus:ring-2 focus:ring-teal/15"
+                className="w-full max-w-xl truncate rounded-full border border-line bg-surface/85 py-2 pl-8 pr-3.5 text-sm font-bold text-strong outline-none transition placeholder:text-muted/60 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
               />
             </label>
           </div>
@@ -504,7 +504,7 @@ export default function ReviewPage({
                 autosaveStatus === 'error'
                   ? 'border-missing/25 bg-missing-bg text-missing'
                   : autosaveStatus === 'saving'
-                    ? 'border-line bg-white text-muted'
+                    ? 'border-line bg-surface text-muted'
                     : 'border-confirmed/25 bg-confirmed-bg text-confirmed'
               }`}
             >
@@ -527,7 +527,7 @@ export default function ReviewPage({
               <button
                 type="button"
                 onClick={() => onOpenAuth('signup')}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3.5 py-2 text-xs font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-xs font-bold text-strong transition hover:border-teal/50 hover:bg-soft"
               >
                 <LockKey size={14} />
                 Sign in to keep chats
@@ -538,9 +538,9 @@ export default function ReviewPage({
 
         {hasResult && (
           <div className="mt-4 flex flex-wrap gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-blue/20 bg-[#eaf1fb]/70 px-3 py-1.5 text-xs font-semibold text-blue">
+            <span className="inline-flex items-center gap-2 rounded-full border border-blue/20 bg-blue-tint/70 px-3 py-1.5 text-xs font-semibold text-blue">
               Project
-              <span className="font-bold text-navy">{analysis.project_type_detected}</span>
+              <span className="font-bold text-strong">{analysis.project_type_detected}</span>
             </span>
             {[
               {
@@ -558,11 +558,11 @@ export default function ReviewPage({
             ].map((item) => (
               <span
                 key={item.label}
-                className="inline-flex items-center gap-2 rounded-full border border-line bg-white/85 px-3 py-1.5 text-xs font-semibold text-muted"
+                className="inline-flex items-center gap-2 rounded-full border border-line bg-surface/85 px-3 py-1.5 text-xs font-semibold text-muted"
               >
                 <span className={`h-2 w-2 rounded-full ${item.dot}`} />
                 {item.label}
-                <span className="font-bold text-navy">{item.count}</span>
+                <span className="font-bold text-strong">{item.count}</span>
               </span>
             ))}
           </div>
@@ -616,7 +616,7 @@ export default function ReviewPage({
               {showAddMessage ? (
                 <form
                   onSubmit={handleAddMessageSubmit}
-                  className="rounded-2xl border border-dashed border-teal/35 bg-[#f4fafb] p-4"
+                  className="rounded-2xl border border-dashed border-teal/35 bg-teal-tint p-4"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label
@@ -633,7 +633,7 @@ export default function ReviewPage({
                         setAddError('')
                       }}
                       aria-label="Cancel adding message"
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-white hover:text-navy"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-surface hover:text-strong"
                     >
                       <X size={16} weight="bold" />
                     </button>
@@ -650,7 +650,7 @@ export default function ReviewPage({
                     }}
                     rows={4}
                     placeholder="Paste a follow-up client message or clarification…"
-                    className="mt-3 w-full resize-y rounded-xl border border-line bg-white p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:ring-2 focus:ring-teal/15 disabled:cursor-not-allowed disabled:bg-soft"
+                    className="mt-3 w-full resize-y rounded-xl border border-line bg-surface p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:ring-2 focus:ring-teal/15 disabled:cursor-not-allowed disabled:bg-soft"
                   />
 
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -662,7 +662,7 @@ export default function ReviewPage({
                     <button
                       type="submit"
                       disabled={remainingForNewMessage === 0}
-                      className="inline-flex items-center justify-center gap-2 rounded-full bg-navy px-4 py-2.5 text-xs font-bold text-white transition hover:bg-blue disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Plus size={14} weight="bold" />
                       Add message
@@ -680,7 +680,7 @@ export default function ReviewPage({
                     setShowAddMessage(true)
                     setAddError('')
                   }}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line bg-white/60 px-4 py-3.5 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-white"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-3.5 text-sm font-bold text-strong transition hover:border-teal/50 hover:bg-surface"
                 >
                   <Plus size={16} weight="bold" />
                   Add another client message
@@ -691,13 +691,13 @@ export default function ReviewPage({
 
           <div className="flex min-h-0 flex-col">
             {showInitialLoading && (
-              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-7">
+              <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow sm:p-7">
                 <div className="flex items-center gap-3.5">
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal/10 text-teal">
                     <ArrowClockwise size={24} weight="bold" className="animate-spin" />
                   </span>
                   <div>
-                    <p className="text-base font-bold text-navy">Reviewing client messages</p>
+                    <p className="text-base font-bold text-strong">Reviewing client messages</p>
                     <p className="mt-1 text-xs leading-5 text-muted">
                       Separating confirmed facts, unclear terms, and missing decisions…
                     </p>
@@ -725,18 +725,18 @@ export default function ReviewPage({
             )}
 
             {showBlockingError && (
-              <div className="rounded-[28px] border border-missing/20 bg-white p-6 soft-shadow sm:p-7">
+              <div className="rounded-[28px] border border-missing/20 bg-surface p-6 soft-shadow sm:p-7">
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-missing-bg text-missing">
                   <WarningCircle size={22} weight="duotone" />
                 </span>
-                <h2 className="mt-4 font-display text-[28px] font-semibold leading-tight text-navy">
+                <h2 className="mt-4 font-display text-[28px] font-semibold leading-tight text-strong">
                   Analysis could not complete.
                 </h2>
                 <p className="mt-3 text-sm leading-6 text-muted">{error}</p>
                 <button
                   type="button"
                   onClick={() => setRetryNonce((value) => value + 1)}
-                  className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-navy px-5 py-3 text-sm font-bold text-white transition hover:bg-blue"
+                  className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
                 >
                   <ArrowClockwise size={17} weight="bold" />
                   Try again
@@ -747,11 +747,10 @@ export default function ReviewPage({
             {isUpdating && (
               <div
                 role="status"
-                className="mb-3 flex items-center gap-2.5 rounded-2xl border border-teal/25 bg-[#eef8f8] px-4 py-3 text-xs font-semibold leading-5 text-teal"
+                className="mb-3 flex items-center gap-2.5 rounded-2xl border border-teal/25 bg-teal-tint px-4 py-3 text-xs font-semibold leading-5 text-teal"
               >
                 <ArrowClockwise size={16} weight="bold" className="shrink-0 animate-spin" />
-                Updating the review for the latest wording. The previous review stays visible until
-                the new one is ready.
+                Please wait… updating the review.
               </div>
             )}
 
@@ -767,7 +766,7 @@ export default function ReviewPage({
                 <button
                   type="button"
                   onClick={() => setRetryNonce((value) => value + 1)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-navy ring-1 ring-line transition hover:ring-teal/40"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[11px] font-bold text-strong ring-1 ring-line transition hover:ring-teal/40"
                 >
                   <ArrowClockwise size={13} weight="bold" />
                   Try again
@@ -776,7 +775,7 @@ export default function ReviewPage({
             )}
 
             {hasResult && (
-              <div className="flex min-h-0 flex-col overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg lg:flex-1">
+              <div className="flex min-h-0 flex-col overflow-hidden rounded-[28px] border border-line bg-surface soft-shadow-lg lg:flex-1">
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-soft/70 px-5 py-3.5 sm:px-6">
                   <div className="flex items-center gap-2.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-confirmed status-pulse" />
@@ -785,11 +784,11 @@ export default function ReviewPage({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-confirmed ring-1 ring-confirmed/20">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 text-[11px] font-semibold text-confirmed ring-1 ring-confirmed/20">
                       <ShieldCheck size={13} weight="fill" />
                       Quotes verified
                     </span>
-                    <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-navy ring-1 ring-line">
+                    <span className="rounded-full bg-surface px-3 py-1 text-[11px] font-semibold text-strong ring-1 ring-line">
                       Exact wording kept
                     </span>
                   </div>
@@ -809,8 +808,8 @@ export default function ReviewPage({
                           aria-pressed={activeTab === tab.id}
                           className={`rounded-lg px-3 py-2 text-xs font-bold transition sm:text-[13px] ${
                             activeTab === tab.id
-                              ? 'bg-white text-navy shadow-sm'
-                              : 'text-muted hover:text-navy'
+                              ? 'bg-surface text-strong shadow-sm'
+                              : 'text-muted hover:text-strong'
                           }`}
                         >
                           {tab.label}
@@ -822,7 +821,7 @@ export default function ReviewPage({
                       onClick={() =>
                         copyToClipboard('tab', buildTabCopyText(activeTab, analysis))
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-2 text-xs font-bold text-navy transition hover:border-teal hover:text-teal"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal"
                     >
                       {copiedTarget === 'tab' ? (
                         <Check size={15} weight="bold" />
@@ -850,15 +849,15 @@ export default function ReviewPage({
                                   onClick={() => toggleQuote(item.quote)}
                                   className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                                     activeQuote === item.quote
-                                      ? 'border-confirmed bg-white shadow-sm'
-                                      : 'border-transparent bg-white/75 hover:border-confirmed/35'
+                                      ? 'border-confirmed bg-surface shadow-sm'
+                                      : 'border-transparent bg-surface/75 hover:border-confirmed/35'
                                   }`}
                                 >
                                   <span className="flex flex-wrap items-center gap-2">
                                     <span className="rounded-full bg-confirmed/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-confirmed">
                                       {item.category}
                                     </span>
-                                    <span className="font-semibold text-navy">
+                                    <span className="font-semibold text-strong">
                                       {item.requirement}
                                     </span>
                                   </span>
@@ -889,11 +888,11 @@ export default function ReviewPage({
                                   onClick={() => toggleQuote(item.vague_phrase)}
                                   className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                                     activeQuote === item.vague_phrase
-                                      ? 'border-unclear bg-white shadow-sm'
-                                      : 'border-transparent bg-white/75 hover:border-unclear/35'
+                                      ? 'border-unclear bg-surface shadow-sm'
+                                      : 'border-transparent bg-surface/75 hover:border-unclear/35'
                                   }`}
                                 >
-                                  <p className="font-semibold text-navy">
+                                  <p className="font-semibold text-strong">
                                     “{item.vague_phrase}”
                                   </p>
                                   <p className="mt-1 text-xs leading-5 text-unclear">
@@ -923,13 +922,13 @@ export default function ReviewPage({
                               {analysis.missing_decisions_and_doubts.map((item) => (
                                 <li
                                   key={`${item.category}-${item.topic}`}
-                                  className="rounded-xl bg-white/50 px-3 py-2.5"
+                                  className="rounded-xl bg-surface/50 px-3 py-2.5"
                                 >
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="rounded-full bg-missing/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-missing">
                                       {item.category}
                                     </span>
-                                    <span className="text-sm font-semibold text-navy">
+                                    <span className="text-sm font-semibold text-strong">
                                       {item.topic}
                                     </span>
                                   </div>
@@ -1019,7 +1018,7 @@ export default function ReviewPage({
                                 key={question.question}
                                 className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3"
                               >
-                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-bold text-white">
+                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">
                                   {index + 1}
                                 </span>
                                 <div className="min-w-0 flex-1">
@@ -1041,7 +1040,7 @@ export default function ReviewPage({
                                   type="button"
                                   onClick={() => copyToClipboard(copyTarget, question.question)}
                                   aria-label={`Copy question ${index + 1}`}
-                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-bold text-navy transition hover:border-teal hover:text-teal"
+                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal hover:text-teal"
                                 >
                                   {copiedTarget === copyTarget ? (
                                     <Check size={13} weight="bold" />

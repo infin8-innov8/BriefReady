@@ -25,7 +25,7 @@ load_dotenv(BASE_DIR / '.env')
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-du=un&!0&a)hfs)=w-dc9=5cz&56%xaxgihc9+--wn%-g!(0ww'
+SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -192,6 +192,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
 # Frontend access
+
+FRONTEND_URL = (os.getenv('FRONTEND_URL') or 'http://127.0.0.1:5173').rstrip('/')
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()

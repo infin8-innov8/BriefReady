@@ -62,8 +62,8 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
         onClick={() => setOpen((current) => !current)}
         className={`flex h-11 w-11 items-center justify-center rounded-full border text-sm font-bold transition ${
           user
-            ? 'border-teal/30 bg-teal text-white shadow-sm hover:bg-blue'
-            : 'border-line bg-white text-navy hover:border-teal/50 hover:bg-soft'
+            ? 'border-teal/30 bg-teal-solid text-white shadow-sm hover:bg-primary-hover'
+            : 'border-line bg-surface text-strong hover:border-teal/50 hover:bg-soft'
         }`}
       >
         {user ? getInitials(user) : <User size={20} weight="bold" />}
@@ -72,16 +72,16 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+0.65rem)] z-[70] w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-white p-4 shadow-[0_24px_60px_-20px_rgba(16,38,61,0.35)]"
+          className="absolute right-0 top-[calc(100%+0.65rem)] z-[70] w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-surface p-4 shadow-[0_24px_60px_-20px_rgba(16,38,61,0.35)]"
         >
           {user ? (
             <>
               <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal text-sm font-bold text-white">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-solid text-sm font-bold text-white">
                   {getInitials(user)}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-navy">{user.name}</p>
+                  <p className="truncate text-sm font-bold text-strong">{user.name}</p>
                   <p className="truncate text-xs text-muted">{user.email}</p>
                 </div>
               </div>
@@ -107,7 +107,7 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                 type="button"
                 role="menuitem"
                 onClick={startBrief}
-                className="mt-3 flex w-full items-center justify-between rounded-xl bg-navy px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-blue"
+                className="mt-3 flex w-full items-center justify-between rounded-xl bg-primary px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover"
               >
                 Start a new brief
                 <ArrowRight size={15} weight="bold" />
@@ -119,7 +119,7 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                   setOpen(false)
                   onSignOut()
                 }}
-                className="mt-2 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold text-muted transition hover:bg-soft hover:text-navy"
+                className="mt-2 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold text-muted transition hover:bg-soft hover:text-strong"
               >
                 <SignOut size={16} />
                 Sign out
@@ -128,11 +128,11 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
           ) : (
             <>
               <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-soft text-navy">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-soft text-strong">
                   <User size={20} weight="bold" />
                 </span>
                 <div>
-                  <p className="text-sm font-bold text-navy">Guest mode</p>
+                  <p className="text-sm font-bold text-strong">Guest mode</p>
                   <p className="text-xs text-muted">You can use BriefReady without an account.</p>
                 </div>
               </div>
@@ -147,7 +147,7 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                   type="button"
                   role="menuitem"
                   onClick={() => openAuth('signup')}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-navy px-3 py-2.5 text-xs font-bold text-white transition hover:bg-blue"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover"
                 >
                   <UserPlus size={15} weight="bold" />
                   Sign up
@@ -156,7 +156,7 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                   type="button"
                   role="menuitem"
                   onClick={() => openAuth('signin')}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2.5 text-xs font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs font-bold text-strong transition hover:border-teal/50 hover:bg-soft"
                 >
                   <SignIn size={15} weight="bold" />
                   Sign in
@@ -167,7 +167,7 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                 type="button"
                 role="menuitem"
                 onClick={startBrief}
-                className="mt-2 flex w-full items-center justify-between rounded-xl bg-soft px-3.5 py-2.5 text-xs font-bold text-navy transition hover:bg-[#e8eff4]"
+                className="mt-2 flex w-full items-center justify-between rounded-xl bg-soft px-3.5 py-2.5 text-xs font-bold text-strong transition hover:bg-soft"
               >
                 Start without an account
                 <ArrowRight size={15} weight="bold" />

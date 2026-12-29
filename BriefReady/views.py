@@ -10,12 +10,13 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from kombu.exceptions import OperationalError as KombuOperationalError
 
 from .celery import app as celery_app
+from .emails import send_welcome_email
 from .models import AuthToken, EmailOTP, SavedAnalysis, SavedRequest, hash_token
 from .otp import (
     OTPDeliveryError,
@@ -124,6 +125,11 @@ def _auth_required(request):
     return user, None
 
 
+def home(request):
+    """Send browser visits to the BriefReady frontend."""
+    return HttpResponseRedirect(settings.FRONTEND_URL + '/')
+
+
 @require_GET
 def health_check(request):
     """Report service availability without exposing secrets."""
@@ -133,6 +139,24 @@ def health_check(request):
             'api_configured': bool(settings.LLM_API_KEY),
             'email_configured': bool(settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD),
             'model': settings.LLM_MODEL,
+        }
+    )
+
+
+@require_GET
+def models_list(request):
+    """Return configured model metadata for OpenAI-compatible health probes."""
+    return _json_response(
+        {
+            'object': 'list',
+            'data': [
+                {
+                    'id': settings.LLM_MODEL,
+                    'object': 'model',
+                    'created': 0,
+                    'owned_by': 'briefready',
+                }
+            ],
         }
     )
 
@@ -299,6 +323,11 @@ def verify_email_otp(request):
         return _error(str(exc), 400)
 
     token, _ = AuthToken.issue(verified_user)
+    if purpose == EmailOTP.PURPOSE_SIGNUP:
+        try:
+            send_welcome_email(verified_user)
+        except Exception:
+            logger.exception('Welcome email delivery failed user_id=%s', verified_user.id)
     logger.info('OTP verification succeeded user_id=%s purpose=%s token_issued=true', verified_user.id, purpose)
     return _json_response({'token': token, 'user': _serialize_user(verified_user)})
 

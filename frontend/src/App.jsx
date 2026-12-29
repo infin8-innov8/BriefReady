@@ -37,6 +37,7 @@ import InteractiveDemo from './components/InteractiveDemo'
 import AuthDialog from './components/AuthDialog'
 import ReviewPage from './components/ReviewPage'
 import StartPage from './components/StartPage'
+import ThemeToggle from './components/ThemeToggle'
 import UserMenu from './components/UserMenu'
 import { clearUser, loadUser, refreshCurrentUser, signOutAccount } from './auth'
 import {
@@ -101,7 +102,7 @@ function defaultChatNameFromMessages(value) {
   const firstText = Array.isArray(value)
     ? value.find((message) => typeof message?.text === 'string' && message.text.trim())?.text
     : ''
-  const collapsed = ' '.join(firstText.split())
+  const collapsed = firstText.split(/\s+/).join(' ')
   if (collapsed.length <= MAX_CHAT_NAME_LENGTH) return collapsed
   return `${collapsed.slice(0, MAX_CHAT_NAME_LENGTH - 1).trimEnd()}…`
 }
@@ -187,7 +188,7 @@ function SectionLabel({ children, tone = 'teal' }) {
   const tones = {
     teal: 'bg-teal/10 text-teal ring-teal/15',
     blue: 'bg-blue/10 text-blue ring-blue/15',
-    amber: 'bg-[#b26a00]/10 text-[#b26a00] ring-[#b26a00]/15',
+    amber: 'bg-unclear/10 text-unclear ring-unclear/15',
     light: 'bg-white/10 text-[#bfe3e9] ring-white/15',
   }
   return (
@@ -559,7 +560,7 @@ function App() {
     <div className="min-h-screen overflow-x-hidden bg-paper text-ink">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-navy focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
       >
         Skip to content
       </a>
@@ -577,14 +578,14 @@ function App() {
         >
           <a
             href="/"
-            className="group flex items-center gap-2.5"
+            className="group flex shrink-0 items-center gap-2 sm:gap-2.5"
             onClick={(event) => {
               event.preventDefault()
               goTo('/')
             }}
           >
-            <LogoMark className="h-8 w-auto shrink-0 transition-transform duration-300 group-hover:-rotate-2 sm:h-9" />
-            <span className="font-display text-[23px] font-semibold tracking-[-0.02em] text-navy sm:text-[25px]">
+            <LogoMark className="h-7 w-auto shrink-0 transition-transform duration-300 group-hover:-rotate-2 sm:h-9" />
+            <span className="font-display text-[19px] font-semibold tracking-[-0.02em] text-strong min-[375px]:text-[20px] sm:text-[25px]">
               BriefReady
             </span>
           </a>
@@ -598,14 +599,15 @@ function App() {
                   event.preventDefault()
                   goToSection(link.href.slice(1))
                 }}
-                className="text-sm font-semibold text-muted transition-colors hover:text-navy"
+                className="text-sm font-semibold text-muted transition-colors hover:text-strong"
               >
                 {link.label}
               </a>
             ))}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3">
+            <ThemeToggle />
             <UserMenu
               user={user}
               onOpenAuth={openAuth}
@@ -614,7 +616,7 @@ function App() {
             />
             <button
               type="button"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-white/80 text-navy lg:hidden"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface/80 text-strong lg:hidden"
               aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
@@ -635,7 +637,7 @@ function App() {
                     event.preventDefault()
                     goToSection(link.href.slice(1))
                   }}
-                  className="rounded-xl px-3 py-3 text-base font-semibold text-navy transition hover:bg-soft"
+                  className="rounded-xl px-3 py-3 text-base font-semibold text-strong transition hover:bg-soft"
                 >
                   {link.label}
                 </a>
@@ -680,21 +682,21 @@ function App() {
         <section id="top" className="relative overflow-hidden pb-14 pt-32 sm:pt-36 lg:pb-20 lg:pt-40">
           <div className="pointer-events-none absolute inset-0">
             <div className="paper-grid absolute inset-x-0 top-0 h-[420px] opacity-45 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-            <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-[#d8eef2] blur-3xl opacity-60" />
-            <div className="absolute -left-24 top-56 h-[300px] w-[300px] rounded-full bg-[#fff0cf] blur-3xl opacity-50" />
+            <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-glow-teal blur-3xl opacity-60" />
+            <div className="absolute -left-24 top-56 h-[300px] w-[300px] rounded-full bg-glow-amber blur-3xl opacity-50" />
           </div>
 
           <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 sm:px-8 lg:grid-cols-[1.04fr_0.96fr] lg:gap-10">
             <div>
               <Reveal>
-                <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+                <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-surface/80 px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
                   <span className="h-2 w-2 rounded-full bg-teal" />
                   Zero silent assumptions
                 </div>
               </Reveal>
 
               <Reveal delay={80}>
-                <h1 className="mt-6 max-w-[720px] font-display text-[44px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[58px] lg:text-[66px] text-balance">
+                <h1 className="mt-6 max-w-[720px] font-display text-[44px] font-semibold leading-[1.04] tracking-[-0.035em] text-strong sm:text-[58px] lg:text-[66px] text-balance">
                   Turn vague client requests into{' '}
                   <span className="relative inline-block text-teal">
                     clear, confident briefs.
@@ -719,7 +721,7 @@ function App() {
                       event.preventDefault()
                       goTo('/start')
                     }}
-                    className="group inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition duration-300 hover:-translate-y-0.5 hover:bg-blue hover:shadow-xl hover:shadow-navy/20"
+                    className="group inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition duration-300 hover:-translate-y-0.5 hover:bg-primary-hover hover:shadow-xl hover:shadow-navy/20"
                   >
                     Get Started
                     <ArrowRight
@@ -730,7 +732,7 @@ function App() {
                   </a>
                   <a
                     href="#how-it-works"
-                    className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white/80 px-6 py-3.5 text-sm font-bold text-navy transition duration-300 hover:-translate-y-0.5 hover:border-teal/50 hover:bg-white"
+                    className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-surface/80 px-6 py-3.5 text-sm font-bold text-strong transition duration-300 hover:-translate-y-0.5 hover:border-teal/50 hover:bg-surface"
                   >
                     See how it works
                     <CaretDown size={16} weight="bold" />
@@ -762,12 +764,12 @@ function App() {
             <Reveal delay={180} className="relative">
               <div className="relative mx-auto max-w-[590px]">
                 <div className="absolute -inset-4 -z-10 rounded-[42px] border border-line/70 bg-soft/60" />
-                <div className="relative overflow-hidden rounded-[34px] border border-line bg-white/60 p-2 backdrop-blur-sm soft-shadow">
-                  <div className="paper-grid relative overflow-hidden rounded-[27px] bg-[#f7fafc]/80">
+                <div className="relative overflow-hidden rounded-[34px] border border-line bg-surface/60 p-2 backdrop-blur-sm soft-shadow">
+                  <div className="paper-grid relative overflow-hidden rounded-[27px] bg-soft/80">
                     <HeroScene className="h-auto w-full" />
                   </div>
                 </div>
-                <div className="absolute -left-3 bottom-4 hidden -rotate-3 items-center gap-2 rounded-2xl border border-line bg-white px-3 py-2 text-sm text-blue shadow-sm sm:flex">
+                <div className="absolute -left-3 bottom-4 hidden -rotate-3 items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2 text-sm text-blue shadow-sm sm:flex">
                   <span className="font-hand text-lg">client words stay visible</span>
                   <SmallArrowDoodle className="h-5 w-8 -rotate-12 text-blue" />
                 </div>
@@ -776,7 +778,7 @@ function App() {
           </div>
 
           <Reveal delay={120} className="relative mx-auto mt-14 max-w-7xl px-5 sm:px-8 lg:mt-16">
-            <div className="grid overflow-hidden rounded-2xl border border-line bg-white/75 text-sm font-semibold text-muted backdrop-blur sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid overflow-hidden rounded-2xl border border-line bg-surface/75 text-sm font-semibold text-muted backdrop-blur sm:grid-cols-2 lg:grid-cols-5">
               {[
                 ['bg-confirmed', 'Confirmed with exact quotes'],
                 ['bg-unclear', 'Unclear words flagged'],
@@ -799,11 +801,11 @@ function App() {
         </section>
 
         {/* PROBLEM */}
-        <section className="border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+        <section className="border-y border-line bg-surface py-20 dark:bg-band sm:py-24 lg:py-28">
           <div className="mx-auto grid max-w-7xl items-center gap-14 px-5 sm:px-8 lg:grid-cols-[0.9fr_1.1fr]">
             <Reveal>
               <SectionLabel tone="amber">The hidden cost of a vague message</SectionLabel>
-              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-strong sm:text-5xl text-balance">
                 Five missing decisions can hide inside one short message.
               </h2>
               <p className="mt-6 max-w-xl text-base leading-7 text-muted">
@@ -823,7 +825,7 @@ function App() {
                       {index + 1}
                     </span>
                     <p className="text-sm leading-6 text-ink">
-                      <span className="font-bold text-navy">{title}.</span>{' '}
+                      <span className="font-bold text-strong">{title}.</span>{' '}
                       <span className="text-muted">{text}</span>
                     </p>
                   </div>
@@ -832,7 +834,7 @@ function App() {
             </Reveal>
 
             <Reveal delay={120}>
-              <div className="relative rounded-[30px] border border-line bg-paper p-5 sm:p-7 soft-shadow">
+              <div className="relative rounded-[30px] border border-line bg-paper p-5 dark:bg-surface sm:p-7 soft-shadow">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
                     <ChatCircleDots size={17} className="text-blue" />
@@ -844,7 +846,7 @@ function App() {
                   </span>
                 </div>
 
-                <div className="mt-4 rounded-2xl rounded-tl-md border border-line bg-white p-4 text-[15px] leading-7 text-ink soft-shadow sm:p-5">
+                <div className="mt-4 rounded-2xl rounded-tl-md border border-line bg-surface p-4 text-[15px] leading-7 text-ink dark:bg-soft soft-shadow sm:p-5">
                   “Can you build a{' '}
                   <mark className="quote-mark quote-mark-active">modern</mark> website for my bakery{' '}
                   <mark className="quote-mark quote-mark-active">quickly</mark>? Keep it simple.”
@@ -852,7 +854,7 @@ function App() {
 
                 <div className="my-5 flex items-center gap-3">
                   <div className="h-px flex-1 bg-line" />
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-teal">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-teal dark:bg-soft">
                     BriefReady sorts it
                     <ArrowRight size={13} weight="bold" />
                   </span>
@@ -865,10 +867,10 @@ function App() {
                       Confirmed
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2 text-sm text-ink">
-                      <span className="rounded-lg bg-white/75 px-2.5 py-1.5">
+                      <span className="rounded-lg bg-surface/75 px-2.5 py-1.5 dark:bg-soft">
                         “website for my bakery”
                       </span>
-                      <span className="rounded-lg bg-white/75 px-2.5 py-1.5">
+                      <span className="rounded-lg bg-surface/75 px-2.5 py-1.5 dark:bg-soft">
                         “before next month”
                       </span>
                     </div>
@@ -879,9 +881,9 @@ function App() {
                       Unclear
                     </p>
                     <p className="mt-2 text-sm leading-6 text-ink/80">
-                      <span className="font-semibold text-navy">“modern”</span> — which style?{' '}
-                      <span className="font-semibold text-navy">“simple”</span> — what limits?{' '}
-                      <span className="font-semibold text-navy">“quickly”</span> — which exact date?
+                      <span className="font-semibold text-strong">“modern”</span> — which style?{' '}
+                      <span className="font-semibold text-strong">“simple”</span> — what limits?{' '}
+                      <span className="font-semibold text-strong">“quickly”</span> — which exact date?
                     </p>
                   </div>
 
@@ -909,7 +911,7 @@ function App() {
           <div className="mx-auto grid max-w-7xl gap-14 px-5 sm:px-8 lg:grid-cols-[0.78fr_1.22fr]">
             <Reveal className="lg:sticky lg:top-28 lg:self-start">
               <SectionLabel>How it works</SectionLabel>
-              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-strong sm:text-5xl text-balance">
                 From messy message to confident next step.
               </h2>
               <p className="mt-6 max-w-md text-base leading-7 text-muted">
@@ -972,8 +974,8 @@ function App() {
                   const Icon = step.icon
                   return (
                     <Reveal key={step.title} delay={index * 60}>
-                      <div className="group relative flex gap-4 rounded-2xl border border-line bg-white p-5 soft-shadow transition duration-300 hover:-translate-y-0.5 hover:border-teal/35 sm:p-6">
-                        <div className="relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal/20 bg-[#eef7f8] text-teal transition group-hover:bg-teal group-hover:text-white">
+                      <div className="group relative flex gap-4 rounded-2xl border border-line bg-surface p-5 soft-shadow transition duration-300 hover:-translate-y-0.5 hover:border-teal/35 sm:p-6">
+                        <div className="relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal/20 bg-teal-tint text-teal transition group-hover:bg-teal-solid group-hover:text-white">
                           <Icon size={22} weight="duotone" />
                         </div>
                         <div className="min-w-0">
@@ -981,7 +983,7 @@ function App() {
                             <span className="rounded-full bg-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
                               Step {index + 1}
                             </span>
-                            <h3 className="font-display text-[22px] font-semibold leading-7 text-navy">
+                            <h3 className="font-display text-[22px] font-semibold leading-7 text-strong">
                               {step.title}
                             </h3>
                           </div>
@@ -997,11 +999,11 @@ function App() {
         </section>
 
         {/* FEATURES BENTO */}
-        <section id="features" className="scroll-mt-20 border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+        <section id="features" className="scroll-mt-20 border-y border-line bg-surface py-20 dark:bg-band sm:py-24 lg:py-28">
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
               <SectionLabel tone="blue">Built for clarity</SectionLabel>
-              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-strong sm:text-5xl text-balance">
                 Everything you need to scope with confidence.
               </h2>
               <p className="mt-5 text-base leading-7 text-muted">
@@ -1012,12 +1014,12 @@ function App() {
 
             <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-6">
               <Reveal className="lg:col-span-3">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#e6f1f5] text-blue">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-soft text-blue">
                       <ChatCircleDots size={22} weight="duotone" />
                     </span>
-                    <h3 className="font-display text-2xl font-semibold text-navy">
+                    <h3 className="font-display text-2xl font-semibold text-strong">
                       Original wording always visible
                     </h3>
                   </div>
@@ -1026,13 +1028,13 @@ function App() {
                     always check the source before trusting a summary.
                   </p>
                   <div className="mt-auto grid gap-2 pt-5 sm:grid-cols-2">
-                    <div className="rounded-xl border border-line bg-white px-3 py-2.5 text-xs leading-5 text-ink">
+                    <div className="rounded-xl border border-line bg-surface px-3 py-2.5 text-xs leading-5 text-ink dark:bg-soft">
                       <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-muted">
                         Original
                       </span>
                       “build a modern website for my bakery quickly”
                     </div>
-                    <div className="rounded-xl border border-teal/20 bg-white px-3 py-2.5 text-xs leading-5 text-ink">
+                    <div className="rounded-xl border border-teal/20 bg-surface px-3 py-2.5 text-xs leading-5 text-ink dark:bg-soft">
                       <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-teal">
                         Structured
                       </span>
@@ -1043,12 +1045,12 @@ function App() {
               </Reveal>
 
               <Reveal delay={70} className="lg:col-span-3">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eef7f3] text-confirmed">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-confirmed-tint text-confirmed">
                       <ListChecks size={22} weight="duotone" />
                     </span>
-                    <h3 className="font-display text-2xl font-semibold text-navy">
+                    <h3 className="font-display text-2xl font-semibold text-strong">
                       Three-way requirement classifier
                     </h3>
                   </div>
@@ -1071,11 +1073,11 @@ function App() {
               </Reveal>
 
               <Reveal delay={110} className="lg:col-span-2">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
                   <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-unclear-bg text-unclear">
                     <WarningCircle size={22} weight="duotone" />
                   </span>
-                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-strong">
                     Vague-term detector
                   </h3>
                   <p className="mt-2 text-sm leading-6 text-muted">
@@ -1096,11 +1098,11 @@ function App() {
               </Reveal>
 
               <Reveal delay={160} className="lg:col-span-2">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#fff1d7] text-[#9b6200]">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-tint text-unclear">
                     <ClipboardText size={22} weight="duotone" />
                   </span>
-                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-strong">
                     Strict “To be confirmed” markers
                   </h3>
                   <p className="mt-2 text-sm leading-6 text-muted">
@@ -1124,11 +1126,11 @@ function App() {
               </Reveal>
 
               <Reveal delay={210} className="lg:col-span-2">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf1fb] text-blue">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-tint text-blue">
                     <Target size={22} weight="duotone" />
                   </span>
-                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-strong">
                     Prioritised client questions
                   </h3>
                   <p className="mt-2 text-sm leading-6 text-muted">
@@ -1155,12 +1157,12 @@ function App() {
               </Reveal>
 
               <Reveal delay={260} className="lg:col-span-3">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow sm:flex-row sm:gap-6">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow sm:flex-row sm:gap-6">
                   <div className="flex-1">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eef7f3] text-confirmed">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-confirmed-tint text-confirmed">
                       <PencilSimple size={22} weight="duotone" />
                     </span>
-                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-strong">
                       Inline editing & one-click copy
                     </h3>
                     <p className="mt-2 text-sm leading-6 text-muted">
@@ -1169,12 +1171,12 @@ function App() {
                     </p>
                   </div>
                   <div className="mt-4 flex shrink-0 flex-col justify-center gap-2 sm:mt-0 sm:w-44">
-                    <div className="rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink shadow-sm">
+                    <div className="rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink shadow-sm dark:bg-soft">
                       Draft brief · edited
                     </div>
-                    <div className="flex items-center justify-between rounded-xl bg-navy px-3 py-2 text-xs font-bold text-white">
+                    <div className="flex items-center justify-between rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white">
                       Copy brief
-                      <span className="inline-flex items-center gap-1 text-[#9fe0c1]">
+                      <span className="inline-flex items-center gap-1 text-white">
                         <Check size={13} weight="bold" /> Copied
                       </span>
                     </div>
@@ -1183,12 +1185,12 @@ function App() {
               </Reveal>
 
               <Reveal delay={310} className="lg:col-span-3">
-                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow sm:flex-row sm:gap-6">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow sm:flex-row sm:gap-6">
                   <div className="flex-1">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf1fb] text-blue">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-tint text-blue">
                       <Lightning size={22} weight="duotone" />
                     </span>
-                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-strong">
                       Open demo access & samples
                     </h3>
                     <p className="mt-2 text-sm leading-6 text-muted">
@@ -1200,7 +1202,7 @@ function App() {
                     {['Bakery website', 'Gym mobile app', 'Clothing store'].map((name) => (
                       <span
                         key={name}
-                        className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy"
+                        className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-strong dark:bg-soft"
                       >
                         {name}
                       </span>
@@ -1217,7 +1219,7 @@ function App() {
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
               <SectionLabel>Interactive example</SectionLabel>
-              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-strong sm:text-5xl text-balance">
                 Paste a request. See the gaps instantly.
               </h2>
               <p className="mt-5 text-base leading-7 text-muted">
@@ -1233,11 +1235,11 @@ function App() {
         </section>
 
         {/* WHO IT'S FOR */}
-        <section className="border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+        <section className="border-y border-line bg-surface py-20 dark:bg-band sm:py-24 lg:py-28">
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
             <Reveal className="max-w-2xl">
               <SectionLabel tone="amber">Who it’s for</SectionLabel>
-              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-strong sm:text-5xl text-balance">
                 Built for the people who turn ideas into working products.
               </h2>
             </Reveal>
@@ -1248,7 +1250,7 @@ function App() {
                   icon: User,
                   title: 'Independent freelancers',
                   text: 'You talk directly to non-technical clients. BriefReady helps you ask the right questions before you give a price or timeline.',
-                  accent: 'text-blue bg-[#eaf1fb]',
+                  accent: 'text-blue bg-blue-tint',
                 },
                 {
                   icon: UsersThree,
@@ -1260,17 +1262,17 @@ function App() {
                   icon: GraduationCap,
                   title: 'Students & new builders',
                   text: 'Learn to spot vague scope early and ask confident, structured questions on your first client or hackathon projects.',
-                  accent: 'text-[#9b6200] bg-[#fff1d7]',
+                  accent: 'text-unclear bg-amber-tint',
                 },
               ].map((card, index) => {
                 const Icon = card.icon
                 return (
                   <Reveal key={card.title} delay={index * 80}>
-                    <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                    <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 dark:bg-surface soft-shadow">
                       <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${card.accent}`}>
                         <Icon size={24} weight="duotone" />
                       </div>
-                      <h3 className="mt-5 font-display text-2xl font-semibold text-navy">
+                      <h3 className="mt-5 font-display text-2xl font-semibold text-strong">
                         {card.title}
                       </h3>
                       <p className="mt-3 text-sm leading-6 text-muted">{card.text}</p>
@@ -1366,16 +1368,16 @@ function App() {
         <section className="py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 sm:px-8">
             <Reveal>
-              <div className="relative overflow-hidden rounded-[32px] border border-[#ead8b6] bg-cream p-7 sm:p-10 lg:p-12">
-                <div className="pointer-events-none absolute -right-10 -top-16 h-52 w-52 rounded-full bg-[#f7e3bd]/70 blur-2xl" />
+              <div className="relative overflow-hidden rounded-[32px] border border-cream-line bg-cream p-7 sm:p-10 lg:p-12">
+                <div className="pointer-events-none absolute -right-10 -top-16 h-52 w-52 rounded-full bg-cream-glow/70 blur-2xl" />
                 <div className="relative flex flex-col items-start gap-8 lg:flex-row lg:items-center">
                   <CoffeeDoodle className="h-32 w-36 shrink-0 sm:h-36 sm:w-40" />
                   <div className="flex-1">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-[#9b6200] ring-1 ring-[#e5cfa3]">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-surface/70 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-unclear ring-1 ring-cream-line">
                       <Heart size={13} weight="fill" />
                       Support the builders
                     </span>
-                    <h2 className="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.025em] text-navy sm:text-[44px] text-balance">
+                    <h2 className="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.025em] text-strong sm:text-[44px] text-balance">
                       Enjoying BriefReady? Buy us a coffee.
                     </h2>
                     <p className="mt-4 max-w-2xl text-base leading-7 text-ink/70">
@@ -1438,7 +1440,7 @@ function App() {
                         event.preventDefault()
                         goTo('/start')
                       }}
-                      className="group inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold text-navy transition duration-300 hover:-translate-y-0.5 hover:bg-[#eaf4f6]"
+                      className="group inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold text-[#16324f] transition duration-300 hover:-translate-y-0.5 hover:bg-[#eaf4f6]"
                     >
                       Get Started
                       <ArrowRight
@@ -1522,7 +1524,7 @@ function App() {
               </p>
               <div className="mt-4 space-y-4">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal text-sm font-bold text-white">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-solid text-sm font-bold text-white">
                     PV
                   </span>
                   <div>
@@ -1533,7 +1535,7 @@ function App() {
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e3b45a] text-sm font-bold text-navy">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e3b45a] text-sm font-bold text-[#16324f]">
                     MW
                   </span>
                   <div>

@@ -1,0 +1,13 @@
+Hi {{ name }},
+
+Your email is verified and your BriefReady account is ready.
+
+Paste a client's exact wording and BriefReady will show you what is confirmed, what is unclear, what is missing, and what to ask next — with every point grounded in the client's words.
+
+Start your first review:
+{{ frontend_url }}/start
+
+Your chats and reviews are saved to your account, so you can come back and pick up where you left off.
+
+Happy scoping,
+The BriefReady team

@@ -73,6 +73,7 @@ The frontend runs at `http://127.0.0.1:5173`. In development it calls
 - `LLM_API_KEY`: NVIDIA NIM API key (required)
 - `LLM_API_BASE_URL`: defaults to `https://integrate.api.nvidia.com/v1`
 - `LLM_MODEL`: defaults to `nvidia/nemotron-3.5-super-vl-120b-a12b`
+- `LLM_ENABLE_THINKING`: defaults to `False`; enable only if slower reasoning responses are acceptable
 - `REDIS_URL` / `REVIEW_REDIS_URL`: Redis database for temporary review sessions (default `redis://127.0.0.1:6379/0`)
 - `REVIEW_SESSION_TTL_SECONDS`: temporary message lifetime (default `86400`, i.e. 24 hours)
 - `CELERY_BROKER_URL`: Redis broker database (default `redis://127.0.0.1:6379/1`)
@@ -85,6 +86,8 @@ The frontend runs at `http://127.0.0.1:5173`. In development it calls
 - `OTP_MAX_ATTEMPTS`: wrong-code attempts before a new code is required (default `5`)
 - `AUTH_TOKEN_TTL_DAYS`: bearer-token lifetime (default `30`)
 - `CORS_ALLOWED_ORIGINS`: optional comma-separated list of extra frontend origins
+- `LOG_LEVEL`: standard logging level for web and worker processes (default `INFO`)
+- `LOG_FILE`: shared log file path for web and worker processes (default `logs/briefready.log`)
 - `VITE_API_URL`: frontend backend base URL for deployment
 
 Never commit `.env` files or API keys.
@@ -115,6 +118,14 @@ Authenticated endpoints require `Authorization: Bearer <token>`.
 - Signup accounts remain inactive until the emailed 6-digit OTP is verified; login also requires an OTP.
 - OTP codes are stored only as keyed hashes, expire after 10 minutes, allow 5 attempts, and cannot be resent within 60 seconds.
 - No client wording is written to PostgreSQL unless the signed-in user explicitly saves it.
+
+## Logging
+
+Web and Celery worker processes write standard structured log lines to the console and to
+`logs/briefready.log` (override with `LOG_FILE`). Logs include API request outcomes, auth/OTP state
+changes, Redis session operations, queue submissions, per-attempt LLM timing, token counts, finish
+reasons, and failures. Verification codes, passwords, bearer tokens, API keys, and raw client
+request text are not logged.
 
 ## Golden Rule
 

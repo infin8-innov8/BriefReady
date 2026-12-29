@@ -48,6 +48,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'BriefReady.middleware.RequestLoggingMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -90,6 +91,60 @@ DATABASES = {
         'PORT': os.getenv('DB_PORT', '5432'),
         'CONN_MAX_AGE': 60,
     }
+}
+
+
+# Standard application logging for the web process and Celery worker.
+
+LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO').upper()
+if LOG_LEVEL not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
+    LOG_LEVEL = 'INFO'
+LOG_FILE = Path(os.getenv('LOG_FILE', 'logs/briefready.log'))
+if not LOG_FILE.is_absolute():
+    LOG_FILE = BASE_DIR / LOG_FILE
+LOG_FILE = str(LOG_FILE)
+Path(LOG_FILE).parent.mkdir(parents=True, exist_ok=True)
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s [pid=%(process)d %(threadName)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+        },
+        'file': {
+            'class': 'logging.handlers.WatchedFileHandler',
+            'filename': LOG_FILE,
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console', 'file'],
+        'level': LOG_LEVEL,
+    },
+    'loggers': {
+        'BriefReady': {
+            'handlers': ['console', 'file'],
+            'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'django.server': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
 }
 
 
@@ -154,6 +209,7 @@ CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1):\d+$']
 LLM_API_KEY = os.getenv('LLM_API_KEY', '').strip()
 LLM_API_BASE_URL = os.getenv('LLM_API_BASE_URL', 'https://integrate.api.nvidia.com/v1').rstrip('/')
 LLM_MODEL = os.getenv('LLM_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
+LLM_ENABLE_THINKING = os.getenv('LLM_ENABLE_THINKING', 'false').strip().lower() in {'1', 'true', 'yes', 'on'}
 LLM_MAX_INPUT_CHARS = 5000
 
 
@@ -169,6 +225,7 @@ REVIEW_SESSION_MAX_CHARS = 5000
 
 CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/1')
 CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', 'redis://127.0.0.1:6379/2')
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 600
 CELERY_TASK_SOFT_TIME_LIMIT = 540

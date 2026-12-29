@@ -229,3 +229,6 @@ __marimo__/
 .frontendcode/.env.local
 .frontendcode/.env.*.local
 BriefReady-frontend.zip
+
+# Local application logs
+logs/

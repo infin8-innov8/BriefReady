@@ -481,10 +481,10 @@ export default function ReviewPage({
   }
 
   return (
-    <section className="relative overflow-hidden pb-16 pt-28 sm:pt-32 lg:pb-20 lg:pt-32">
+    <section className="relative overflow-hidden pb-16 pt-28 sm:pt-32 lg:flex lg:h-screen lg:flex-col lg:pb-5 lg:pt-[90px]">
       <Backdrop />
 
-      <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
+      <div className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col px-5 sm:px-8 lg:min-h-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
             <Sparkle size={13} weight="fill" />
@@ -568,9 +568,9 @@ export default function ReviewPage({
           </p>
         )}
 
-        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-          <div className="rounded-[28px] border border-line bg-paper/70 p-4 sm:p-5">
-            <div className="px-1">
+        <div className="mt-6 grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[0.9fr_1.1fr] lg:items-stretch">
+          <div className="flex min-h-0 flex-col rounded-[28px] border border-line bg-paper/70 p-4 sm:p-5 lg:overflow-hidden">
+            <div className="shrink-0 px-1">
               <p className="text-xs font-bold uppercase tracking-[0.15em] text-muted">
                 Original client messages
               </p>
@@ -579,7 +579,7 @@ export default function ReviewPage({
               </p>
             </div>
 
-            <div className="mt-4 space-y-3">
+            <div className="review-scroll mt-4 min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:pr-1">
               {safeMessages.map((message, index) => {
                 const maxLength = Math.max(
                   1,
@@ -598,7 +598,7 @@ export default function ReviewPage({
               })}
             </div>
 
-            <div className="mt-4">
+            <div className="mt-4 shrink-0">
               {showAddMessage ? (
                 <form
                   onSubmit={handleAddMessageSubmit}
@@ -675,7 +675,7 @@ export default function ReviewPage({
             </div>
           </div>
 
-          <div>
+          <div className="flex min-h-0 flex-col">
             {isLoading && (
               <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-7">
                 <div className="flex items-center gap-3.5">
@@ -731,8 +731,8 @@ export default function ReviewPage({
             )}
 
             {hasResult && (
-              <div className="overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-soft/70 px-5 py-3.5 sm:px-6">
+              <div className="flex min-h-0 flex-col overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg lg:flex-1">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-soft/70 px-5 py-3.5 sm:px-6">
                   <div className="flex items-center gap-2.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-confirmed status-pulse" />
                     <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">
@@ -750,8 +750,8 @@ export default function ReviewPage({
                   </div>
                 </div>
 
-                <div className="p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-h-0 flex-1 flex-col p-5 sm:p-6">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap gap-1.5 rounded-xl bg-soft p-1.5">
                       {tabs.map((tab) => (
                         <button
@@ -788,7 +788,7 @@ export default function ReviewPage({
                     </button>
                   </div>
 
-                  <div key={`${combinedText.slice(0, 24)}-${activeTab}`} className="tab-panel-enter mt-5">
+                  <div key={`${combinedText.slice(0, 24)}-${activeTab}`} className="tab-panel-enter review-scroll mt-5 min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1">
                     {activeTab === 'review' && (
                       <div className="space-y-3">
                         <div className="rounded-2xl border border-confirmed/20 bg-confirmed-bg/60 p-4">

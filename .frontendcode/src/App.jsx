@@ -1295,6 +1295,7 @@ function App() {
       </main>
 
       {/* FOOTER */}
+      {route !== 'review' && (
       <footer className="bg-navy-deep pb-8 pt-16 text-white">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
           <div className="grid gap-10 lg:grid-cols-[1.05fr_0.65fr_1.2fr]">
@@ -1386,6 +1387,7 @@ function App() {
           </div>
         </div>
       </footer>
+      )}
 
       {authMode && (
         <AuthDialog

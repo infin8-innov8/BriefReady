@@ -144,6 +144,7 @@ def _otp_challenge_response(email, purpose):
 
 def _otp_error_response(exc):
     if isinstance(exc, OTPRateLimited):
+        logger.info('OTP request rate-limited retry_after_s=%s', exc.retry_after)
         return _json_response(
             {
                 'error': f'Please wait {exc.retry_after} seconds before requesting another code.',
@@ -160,6 +161,7 @@ def _otp_error_response(exc):
 @csrf_exempt
 @require_POST
 def register(request):
+    logger.info('Registration request received')
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -189,6 +191,7 @@ def register(request):
         username__iexact=email
     ).first()
     if existing is not None and existing.is_active:
+        logger.info('Registration rejected reason=account_active')
         return _error('An account already exists for this email. Try signing in instead.', 409)
 
     try:
@@ -210,8 +213,10 @@ def register(request):
                     is_active=False,
                 )
     except IntegrityError:
+        logger.info('Registration rejected reason=integrity_error')
         return _error('An account already exists for this email. Try signing in instead.', 409)
 
+    logger.info('Registration pending verification user_id=%s purpose=signup', user.id)
     try:
         issue_otp(user, EmailOTP.PURPOSE_SIGNUP)
     except (OTPRateLimited, OTPDeliveryError) as exc:
@@ -222,6 +227,7 @@ def register(request):
 @csrf_exempt
 @require_POST
 def login(request):
+    logger.info('Login request received')
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -234,7 +240,9 @@ def login(request):
 
     user = authenticate(request, username=email, password=password)
     if user is None:
+        logger.warning('Login rejected reason=invalid_credentials')
         return _error('Invalid email or password.', 401)
+    logger.info('Login password accepted user_id=%s purpose=login', user.id)
     try:
         issue_otp(user, EmailOTP.PURPOSE_LOGIN)
     except (OTPRateLimited, OTPDeliveryError) as exc:
@@ -245,6 +253,7 @@ def login(request):
 @csrf_exempt
 @require_POST
 def verify_email_otp(request):
+    logger.info('OTP verification request received')
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -265,6 +274,7 @@ def verify_email_otp(request):
         username__iexact=email
     ).first()
     if user is None:
+        logger.warning('OTP verification rejected reason=user_not_found purpose=%s', purpose)
         return _error('Incorrect or expired verification code.', 400)
 
     try:
@@ -273,12 +283,14 @@ def verify_email_otp(request):
         return _error(str(exc), 400)
 
     token, _ = AuthToken.issue(verified_user)
+    logger.info('OTP verification succeeded user_id=%s purpose=%s token_issued=true', verified_user.id, purpose)
     return _json_response({'token': token, 'user': _serialize_user(verified_user)})
 
 
 @csrf_exempt
 @require_POST
 def resend_otp(request):
+    logger.info('OTP resend request received')
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -300,12 +312,16 @@ def resend_otp(request):
         username__iexact=email
     ).first()
     if user is None:
+        logger.info('OTP resend rejected reason=no_pending_verification purpose=%s', purpose)
         return _error('No pending verification was found for this email.', 400)
     if purpose == EmailOTP.PURPOSE_SIGNUP and user.is_active:
+        logger.info('OTP resend rejected reason=already_verified user_id=%s purpose=signup', user.id)
         return _error('This email is already verified. Sign in instead.', 409)
     if purpose == EmailOTP.PURPOSE_LOGIN and not user.is_active:
+        logger.info('OTP resend rejected reason=account_inactive user_id=%s purpose=login', user.id)
         return _error('This account is not verified. Create an account first.', 409)
 
+    logger.info('OTP resend issuing user_id=%s purpose=%s', user.id, purpose)
     try:
         issue_otp(user, purpose)
     except (OTPRateLimited, OTPDeliveryError) as exc:
@@ -326,8 +342,10 @@ def me(request):
 def logout(request):
     raw_token = _raw_bearer_token(request)
     if not raw_token:
+        logger.info('Logout processed with no bearer token')
         return _json_response({'ok': True})
-    AuthToken.objects.filter(key_hash=hash_token(raw_token)).delete()
+    deleted, _ = AuthToken.objects.filter(key_hash=hash_token(raw_token)).delete()
+    logger.info('Logout processed tokens_revoked=%s', deleted)
     return _json_response({'ok': True})
 
 
@@ -344,7 +362,8 @@ def saved_requests(request):
         return error_response
 
     if request.method == 'GET':
-        items = SavedRequest.objects.filter(user=user).order_by('-created_at')[:50]
+        items = list(SavedRequest.objects.filter(user=user).order_by('-created_at')[:50])
+        logger.info('Saved requests listed user_id=%s count=%s', user.id, len(items))
         return _json_response({'results': [_serialize_saved_request(item) for item in items]})
 
     payload, error_response = _parse_json_body(request)
@@ -355,6 +374,7 @@ def saved_requests(request):
         return error_response
 
     item = SavedRequest.objects.create(user=user, text=text)
+    logger.info('Saved request created user_id=%s request_id=%s chars=%s', user.id, item.id, len(text))
     return _json_response({'result': _serialize_saved_request(item)}, status=201)
 
 
@@ -366,7 +386,8 @@ def saved_analyses(request):
         return error_response
 
     if request.method == 'GET':
-        items = SavedAnalysis.objects.filter(user=user).order_by('-created_at')[:50]
+        items = list(SavedAnalysis.objects.filter(user=user).order_by('-created_at')[:50])
+        logger.info('Saved analyses listed user_id=%s count=%s', user.id, len(items))
         return _json_response({'results': [_serialize_saved_analysis(item) for item in items]})
 
     payload, error_response = _parse_json_body(request)
@@ -389,6 +410,13 @@ def saved_analyses(request):
         messages=messages,
         analysis=analysis,
     )
+    logger.info(
+        'Saved analysis created user_id=%s analysis_id=%s messages=%s chars=%s',
+        user.id,
+        item.id,
+        len(messages),
+        len(text),
+    )
     return _json_response({'result': _serialize_saved_analysis(item)}, status=201)
 
 
@@ -404,9 +432,12 @@ def review_session(request, session_id):
         try:
             messages = load_session_messages(session_id)
         except ReviewSessionError:
+            logger.exception('Review session load failed session_id=%s', session_id)
             return _error('Temporary storage is unavailable. Please try again.', 503)
         if messages is None:
+            logger.info('Review session not found session_id=%s', session_id)
             return _error('This temporary review session has expired or does not exist.', 404)
+        logger.debug('Review session loaded session_id=%s messages=%s', session_id, len(messages))
         return _json_response(
             {
                 'sessionId': str(session_id),
@@ -419,7 +450,9 @@ def review_session(request, session_id):
         try:
             delete_session_messages(session_id)
         except ReviewSessionError:
+            logger.exception('Review session delete failed session_id=%s', session_id)
             return _error('Temporary storage is unavailable. Please try again.', 503)
+        logger.info('Review session deleted session_id=%s', session_id)
         return _json_response({'ok': True})
 
     payload, error_response = _parse_json_body(request)
@@ -429,9 +462,12 @@ def review_session(request, session_id):
     try:
         cleaned = save_session_messages(session_id, messages)
     except ValueError as exc:
+        logger.info('Review session save rejected session_id=%s reason=%s', session_id, exc)
         return _error(str(exc), 400)
     except ReviewSessionError:
+        logger.exception('Review session save failed session_id=%s', session_id)
         return _error('Temporary storage is unavailable. Please try again.', 503)
+    logger.info('Review session saved session_id=%s messages=%s', session_id, len(cleaned))
     return _json_response(
         {
             'sessionId': str(session_id),
@@ -462,6 +498,7 @@ def analyze_request(request):
         logger.exception('Could not enqueue analysis task')
         return _error('The analysis queue is unavailable. Please try again.', 503)
 
+    logger.info('Analysis queued task_id=%s chars=%s', task.id, len(text))
     return _json_response({'task_id': task.id, 'status': 'pending'}, status=202)
 
 
@@ -471,12 +508,15 @@ def analyze_status(request, task_id):
     state = result.state
 
     if state in ('PENDING', 'RECEIVED', 'RETRY'):
+        logger.debug('Analysis status task_id=%s state=%s', task_id, state)
         return _json_response({'task_id': task_id, 'status': 'pending'}, status=202)
     if state == 'STARTED':
+        logger.debug('Analysis status task_id=%s state=%s', task_id, state)
         return _json_response({'task_id': task_id, 'status': 'running'}, status=202)
     if state == 'SUCCESS':
         payload = result.result
         if isinstance(payload, dict) and payload.get('ok') and payload.get('analysis'):
+            logger.info('Analysis status completed task_id=%s', task_id)
             return _json_response(
                 {'task_id': task_id, 'status': 'completed', 'analysis': payload['analysis']}
             )
@@ -485,6 +525,7 @@ def analyze_status(request, task_id):
             if isinstance(payload, dict) and payload.get('error')
             else 'The analysis service could not complete this request. Please try again.'
         )
+        logger.warning('Analysis status failed task_id=%s error=%s', task_id, message)
         return _json_response({'task_id': task_id, 'status': 'failed', 'error': message}, status=502)
 
     logger.error('Analysis task %s failed with state %s', task_id, state)

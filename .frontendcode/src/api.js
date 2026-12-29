@@ -81,17 +81,33 @@ export function createReviewSessionId() {
   )
 }
 
-export async function saveReviewSession(sessionId, messages) {
+export async function saveReviewSession(sessionId, state) {
   return apiFetch(`/api/review-sessions/${encodeURIComponent(sessionId)}/`, {
     method: 'PUT',
-    body: { messages },
+    body: {
+      name: state?.name ?? '',
+      messages: Array.isArray(state?.messages) ? state.messages : [],
+      analysis: state?.analysis ?? null,
+      analysisText: state?.analysisText ?? '',
+    },
   })
 }
 
 export async function loadReviewSession(sessionId) {
   try {
     const payload = await apiFetch(`/api/review-sessions/${encodeURIComponent(sessionId)}/`)
-    return Array.isArray(payload?.messages) ? payload.messages : []
+    const messages = Array.isArray(payload?.messages) ? payload.messages : []
+    const hasAnalysis =
+      payload?.analysis &&
+      typeof payload.analysis === 'object' &&
+      !Array.isArray(payload.analysis) &&
+      Object.keys(payload.analysis).length > 0
+    return {
+      name: typeof payload?.name === 'string' ? payload.name : '',
+      messages,
+      analysis: hasAnalysis ? payload.analysis : null,
+      analysisText: typeof payload?.analysisText === 'string' ? payload.analysisText : '',
+    }
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null
     throw error
@@ -105,6 +121,38 @@ export async function deleteReviewSession(sessionId) {
     })
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return
+    throw error
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Permanent named chats (PostgreSQL, scoped to the signed-in account)
+// ---------------------------------------------------------------------------
+
+export async function listChats() {
+  const payload = await apiFetch('/api/chats/')
+  return Array.isArray(payload?.results) ? payload.results : []
+}
+
+export async function saveChatToAccount(sessionId, state) {
+  const payload = await apiFetch(`/api/chats/${encodeURIComponent(sessionId)}/`, {
+    method: 'PUT',
+    body: {
+      name: state?.name ?? '',
+      messages: Array.isArray(state?.messages) ? state.messages : [],
+      analysis: state?.analysis ?? null,
+      analysisText: state?.analysisText ?? '',
+    },
+  })
+  return payload.chat
+}
+
+export async function getChatFromAccount(sessionId) {
+  try {
+    const payload = await apiFetch(`/api/chats/${encodeURIComponent(sessionId)}/`)
+    return payload.chat ?? null
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
     throw error
   }
 }

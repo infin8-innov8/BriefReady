@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Check,
   Copy,
-  FloppyDisk,
   LockKey,
   PencilSimple,
   Plus,
@@ -13,7 +12,7 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react'
-import { analyzeClientRequest, saveAnalysisToAccount } from '../api'
+import { analyzeClientRequest } from '../api'
 import { priorityStyles } from '../data/samples'
 
 // The tabs map directly to the structured sections returned by /api/analyze/.
@@ -25,6 +24,16 @@ const tabs = [
 ]
 
 const MAX_TOTAL_CHARS = 5000
+const MAX_CHAT_NAME_CHARS = 80
+
+function defaultChatName(messages) {
+  const firstText =
+    messages.find((message) => typeof message?.text === 'string' && message.text.trim())?.text ||
+    ''
+  const collapsed = ' '.join(firstText.split())
+  if (collapsed.length <= MAX_CHAT_NAME_CHARS) return collapsed
+  return `${collapsed.slice(0, MAX_CHAT_NAME_CHARS - 1).trimEnd()}…`
+}
 
 function Backdrop() {
   return (
@@ -286,9 +295,15 @@ export default function ReviewPage({
   sessionReady,
   sessionError,
   user,
+  chatName,
+  analysisRecord,
+  autosaveStatus,
+  autosaveError,
   onOpenAuth,
   onAddMessage,
   onEditMessage,
+  onChatNameChange,
+  onAnalysisChange,
   onStartNew,
 }) {
   const safeMessages = Array.isArray(messages) ? messages : []
@@ -297,17 +312,15 @@ export default function ReviewPage({
     [safeMessages],
   )
   const hasMessages = safeMessages.length > 0 && combinedText.length > 0
+  const analysis = analysisRecord?.analysis ?? null
+  const analysisMatches = Boolean(analysis) && analysisRecord?.text === combinedText
 
-  const [analysis, setAnalysis] = useState(null)
-  const [loading, setLoading] = useState(Boolean(hasMessages))
+  const [loading, setLoading] = useState(Boolean(hasMessages) && !analysisMatches)
   const [error, setError] = useState('')
   const [retryNonce, setRetryNonce] = useState(0)
   const [activeTab, setActiveTab] = useState('review')
   const [activeQuote, setActiveQuote] = useState(null)
   const [copiedTarget, setCopiedTarget] = useState(null)
-  const [resultSaved, setResultSaved] = useState(false)
-  const [savingResult, setSavingResult] = useState(false)
-  const [saveError, setSaveError] = useState('')
   const [showAddMessage, setShowAddMessage] = useState(false)
   const [newMessage, setNewMessage] = useState('')
   const [addError, setAddError] = useState('')
@@ -317,22 +330,21 @@ export default function ReviewPage({
     MAX_TOTAL_CHARS - combinedText.length - (safeMessages.length ? 2 : 0),
   )
 
-  // Reset transient viewer state whenever the underlying client wording changes.
   useEffect(() => {
-    setActiveTab('review')
     setActiveQuote(null)
     setCopiedTarget(null)
-    setResultSaved(false)
-    setSavingResult(false)
-    setSaveError('')
   }, [combinedText])
 
-  // Fetch analysis on mount, when messages are added/edited, or on Retry.
-  // The active flag ignores stale responses after unmount or a newer edit.
+  // Skip the model call whenever the stored analysis already matches the wording.
+  // Otherwise keep the previous analysis visible while the updated one loads.
   useEffect(() => {
     if (!hasMessages) {
       setLoading(false)
-      setAnalysis(null)
+      setError('')
+      return undefined
+    }
+    if (analysisMatches) {
+      setLoading(false)
       setError('')
       return undefined
     }
@@ -340,12 +352,11 @@ export default function ReviewPage({
     let active = true
     setLoading(true)
     setError('')
-    setAnalysis(null)
 
     analyzeClientRequest(combinedText)
       .then((result) => {
         if (!active) return
-        setAnalysis(result)
+        onAnalysisChange({ text: combinedText, analysis: result })
         setLoading(false)
       })
       .catch((requestError) => {
@@ -360,42 +371,13 @@ export default function ReviewPage({
     return () => {
       active = false
     }
-  }, [combinedText, hasMessages, retryNonce])
+  }, [combinedText, hasMessages, analysisMatches, retryNonce, onAnalysisChange])
 
   async function copyToClipboard(target, text) {
     const copied = await writeClipboardText(text)
     if (!copied) return
     setCopiedTarget(target)
     window.setTimeout(() => setCopiedTarget(null), 1800)
-  }
-
-  // Guests are prompted to sign up before saving; signed-in results are stored
-  // permanently in PostgreSQL under the authenticated account.
-  async function handleSaveResult() {
-    if (!user) {
-      onOpenAuth('signup')
-      return
-    }
-    if (!analysis || savingResult || resultSaved) return
-
-    setSavingResult(true)
-    setSaveError('')
-    try {
-      await saveAnalysisToAccount({
-        text: combinedText,
-        messages: safeMessages,
-        analysis,
-      })
-      setResultSaved(true)
-    } catch (error) {
-      if (error?.status === 401) {
-        setSaveError('Your session has expired. Sign in again to save this result.')
-      } else {
-        setSaveError(error?.message || 'Could not save the analysis. Please try again.')
-      }
-    } finally {
-      setSavingResult(false)
-    }
   }
 
   function toggleQuote(quote) {
@@ -422,9 +404,11 @@ export default function ReviewPage({
     setShowAddMessage(false)
   }
 
-  const isLoading = loading || (hasMessages && !analysis && !error)
-  const hasError = Boolean(error) && !isLoading
-  const hasResult = Boolean(analysis) && !isLoading && !hasError
+  const isUpdating = Boolean(analysis) && loading
+  const showInitialLoading = !analysis && loading
+  const showBlockingError = !analysis && Boolean(error) && !loading
+  const showStaleError = Boolean(analysis) && Boolean(error) && !loading
+  const hasResult = Boolean(analysis)
 
   if (!sessionReady) {
     return (
@@ -486,40 +470,70 @@ export default function ReviewPage({
 
       <div className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col px-5 sm:px-8 lg:min-h-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
-            <Sparkle size={13} weight="fill" />
-            Review
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+              <Sparkle size={13} weight="fill" />
+              Review
+            </div>
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <span className="sr-only">Chat name</span>
+              <PencilSimple
+                size={14}
+                className="pointer-events-none absolute left-3 text-muted"
+              />
+              <input
+                type="text"
+                aria-label="Chat name"
+                value={chatName}
+                maxLength={MAX_CHAT_NAME_CHARS}
+                onChange={(event) => onChatNameChange(event.target.value)}
+                onBlur={() => {
+                  if (!chatName.trim()) onChatNameChange(defaultChatName(safeMessages))
+                }}
+                placeholder="Name this chat"
+                className="w-full max-w-xl truncate rounded-full border border-line bg-white/85 py-2 pl-8 pr-3.5 text-sm font-bold text-navy outline-none transition placeholder:text-muted/60 focus:border-teal focus:bg-white focus:ring-2 focus:ring-teal/15"
+              />
+            </label>
           </div>
 
-          {hasResult && (
-            <button
-              type="button"
-              onClick={handleSaveResult}
-              disabled={resultSaved || savingResult}
-              className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-bold transition ${
-                resultSaved
-                  ? 'cursor-default border-confirmed/25 bg-confirmed-bg text-confirmed'
-                  : 'border-line bg-white text-navy hover:border-teal/50 hover:bg-soft disabled:cursor-wait disabled:opacity-70'
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              role="status"
+              aria-label="Autosave status"
+              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-bold ${
+                autosaveStatus === 'error'
+                  ? 'border-missing/25 bg-missing-bg text-missing'
+                  : autosaveStatus === 'saving'
+                    ? 'border-line bg-white text-muted'
+                    : 'border-confirmed/25 bg-confirmed-bg text-confirmed'
               }`}
             >
-              {user ? (
-                resultSaved ? (
-                  <Check size={15} weight="bold" />
-                ) : (
-                  <FloppyDisk size={15} />
-                )
+              {autosaveStatus === 'saving' ? (
+                <ArrowClockwise size={14} weight="bold" className="animate-spin" />
+              ) : autosaveStatus === 'error' ? (
+                <WarningCircle size={14} weight="fill" />
               ) : (
-                <LockKey size={15} />
+                <Check size={14} weight="bold" />
               )}
-              {user
-                ? resultSaved
-                  ? 'Result saved to your account'
-                  : savingResult
-                    ? 'Saving…'
-                    : 'Save result'
-                : 'Sign in to save result'}
-            </button>
-          )}
+              {autosaveStatus === 'saving'
+                ? 'Saving…'
+                : autosaveStatus === 'error'
+                  ? 'Autosave failed'
+                  : user
+                    ? 'Saved to your chats'
+                    : 'Saved in this session'}
+            </span>
+            {!user && (
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3.5 py-2 text-xs font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
+              >
+                <LockKey size={14} />
+                Sign in to keep chats
+              </button>
+            )}
+          </div>
         </div>
 
         {hasResult && (
@@ -561,10 +575,10 @@ export default function ReviewPage({
           </p>
         )}
 
-        {saveError && (
+        {autosaveError && (
           <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
             <WarningCircle size={16} className="mt-0.5 shrink-0" />
-            {saveError}
+            {autosaveError}
           </p>
         )}
 
@@ -676,7 +690,7 @@ export default function ReviewPage({
           </div>
 
           <div className="flex min-h-0 flex-col">
-            {isLoading && (
+            {showInitialLoading && (
               <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-7">
                 <div className="flex items-center gap-3.5">
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal/10 text-teal">
@@ -710,7 +724,7 @@ export default function ReviewPage({
               </div>
             )}
 
-            {hasError && (
+            {showBlockingError && (
               <div className="rounded-[28px] border border-missing/20 bg-white p-6 soft-shadow sm:p-7">
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-missing-bg text-missing">
                   <WarningCircle size={22} weight="duotone" />
@@ -725,6 +739,37 @@ export default function ReviewPage({
                   className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-navy px-5 py-3 text-sm font-bold text-white transition hover:bg-blue"
                 >
                   <ArrowClockwise size={17} weight="bold" />
+                  Try again
+                </button>
+              </div>
+            )}
+
+            {isUpdating && (
+              <div
+                role="status"
+                className="mb-3 flex items-center gap-2.5 rounded-2xl border border-teal/25 bg-[#eef8f8] px-4 py-3 text-xs font-semibold leading-5 text-teal"
+              >
+                <ArrowClockwise size={16} weight="bold" className="shrink-0 animate-spin" />
+                Updating the review for the latest wording. The previous review stays visible until
+                the new one is ready.
+              </div>
+            )}
+
+            {showStaleError && (
+              <div
+                role="alert"
+                className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-missing/20 bg-missing-bg px-4 py-3 text-xs font-semibold leading-5 text-missing"
+              >
+                <span className="flex items-start gap-2">
+                  <WarningCircle size={16} className="mt-0.5 shrink-0" />
+                  Could not update the review: {error}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((value) => value + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-navy ring-1 ring-line transition hover:ring-teal/40"
+                >
+                  <ArrowClockwise size={13} weight="bold" />
                   Try again
                 </button>
               </div>

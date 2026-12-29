@@ -26,9 +26,13 @@ from .otp import (
 )
 from .review_sessions import (
     ReviewSessionError,
-    delete_session_messages,
-    load_session_messages,
-    save_session_messages,
+    default_chat_name,
+    delete_session_state,
+    load_session_state,
+    sanitize_chat_name,
+    sanitize_messages,
+    sanitize_session_state,
+    save_session_state,
 )
 from .tasks import analyze_request_task
 
@@ -79,13 +83,22 @@ def _serialize_saved_request(item):
     return {'id': item.id, 'text': item.text, 'savedAt': item.created_at.isoformat()}
 
 
-def _serialize_saved_analysis(item):
+def _serialize_chat(item):
+    messages = item.messages if isinstance(item.messages, list) else []
+    analysis = item.analysis if isinstance(item.analysis, dict) and item.analysis else None
     return {
         'id': item.id,
+        'sessionId': str(item.session_id),
+        'name': item.name or default_chat_name(messages),
         'text': item.text,
-        'messages': item.messages,
-        'analysis': item.analysis,
+        'messages': messages,
+        'analysis': analysis,
+        'analysisText': item.analysis_text or '',
+        'messageCount': len(messages),
+        'hasAnalysis': bool(analysis),
         'savedAt': item.created_at.isoformat(),
+        'createdAt': item.created_at.isoformat(),
+        'updatedAt': item.updated_at.isoformat(),
     }
 
 
@@ -169,6 +182,7 @@ def register(request):
     name = payload.get('name')
     email = payload.get('email')
     password = payload.get('password')
+    confirm_password = payload.get('confirm_password')
 
     if not isinstance(name, str) or len(name.strip()) < 2:
         return _error('Enter your name to create an account.', 400)
@@ -182,6 +196,8 @@ def register(request):
         return _error('Enter a valid email address.', 400)
     if not isinstance(password, str) or len(password) < 6:
         return _error('Password must be at least 6 characters.', 400)
+    if confirm_password is not None and confirm_password != password:
+        return _error('Passwords do not match.', 400)
     try:
         validate_password(password)
     except ValidationError as exc:
@@ -386,9 +402,9 @@ def saved_analyses(request):
         return error_response
 
     if request.method == 'GET':
-        items = list(SavedAnalysis.objects.filter(user=user).order_by('-created_at')[:50])
+        items = list(SavedAnalysis.objects.filter(user=user).order_by('-updated_at')[:50])
         logger.info('Saved analyses listed user_id=%s count=%s', user.id, len(items))
-        return _json_response({'results': [_serialize_saved_analysis(item) for item in items]})
+        return _json_response({'results': [_serialize_chat(item) for item in items]})
 
     payload, error_response = _parse_json_body(request)
     if error_response:
@@ -397,18 +413,28 @@ def saved_analyses(request):
     if error_response:
         return error_response
 
-    messages = payload.get('messages', [])
     analysis = payload.get('analysis')
-    if not isinstance(messages, list) or len(messages) > settings.REVIEW_SESSION_MAX_MESSAGES:
-        return _error('Messages must be a list of at most 50 items.', 400)
     if not isinstance(analysis, dict) or not analysis:
         return _error('A completed analysis is required.', 400)
+    try:
+        messages = sanitize_messages(payload.get('messages', []))
+        name = sanitize_chat_name(payload.get('name')) or default_chat_name(messages)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    analysis_text = payload.get('analysisText')
+    if not isinstance(analysis_text, str) or not analysis_text.strip():
+        analysis_text = text
+    analysis_text = analysis_text.strip()
+    if len(analysis_text) > settings.LLM_MAX_INPUT_CHARS:
+        return _error('Analysis source text exceeds the allowed length.', 400)
 
     item = SavedAnalysis.objects.create(
         user=user,
+        name=name,
         text=text,
         messages=messages,
         analysis=analysis,
+        analysis_text=analysis_text,
     )
     logger.info(
         'Saved analysis created user_id=%s analysis_id=%s messages=%s chars=%s',
@@ -417,11 +443,98 @@ def saved_analyses(request):
         len(messages),
         len(text),
     )
-    return _json_response({'result': _serialize_saved_analysis(item)}, status=201)
+    return _json_response({'result': _serialize_chat(item)}, status=201)
 
 
 # ---------------------------------------------------------------------------
-# Temporary storage (Redis, TTL-based review sessions)
+# Named chats (PostgreSQL, autosaved per signed-in account)
+# ---------------------------------------------------------------------------
+
+
+@require_GET
+def chats(request):
+    user, error_response = _auth_required(request)
+    if error_response:
+        return error_response
+    items = list(SavedAnalysis.objects.filter(user=user).order_by('-updated_at')[:50])
+    logger.info('Chats listed user_id=%s count=%s', user.id, len(items))
+    return _json_response({'results': [_serialize_chat(item) for item in items]})
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'PUT', 'DELETE'])
+def chat_detail(request, session_id):
+    user, error_response = _auth_required(request)
+    if error_response:
+        return error_response
+
+    if request.method == 'GET':
+        item = SavedAnalysis.objects.filter(user=user, session_id=session_id).first()
+        if item is None:
+            return _error('This chat does not exist.', 404)
+        return _json_response({'chat': _serialize_chat(item)})
+
+    if request.method == 'DELETE':
+        deleted, _ = SavedAnalysis.objects.filter(user=user, session_id=session_id).delete()
+        logger.info('Chat deleted user_id=%s session_id=%s deleted=%s', user.id, session_id, deleted)
+        return _json_response({'ok': True})
+
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+    try:
+        state = sanitize_session_state(
+            {
+                'name': payload.get('name', ''),
+                'messages': payload.get('messages'),
+                'analysis': payload.get('analysis'),
+                'analysisText': payload.get('analysisText', ''),
+            }
+        )
+    except ValueError as exc:
+        logger.info('Chat save rejected user_id=%s session_id=%s reason=%s', user.id, session_id, exc)
+        return _error(str(exc), 400)
+
+    messages = state['messages']
+    if not messages:
+        return _error('Add a client message before saving a chat.', 400)
+    text = '\n\n'.join(message['text'] for message in messages)
+    if len(text) > settings.LLM_MAX_INPUT_CHARS:
+        return _error(
+            f'Client request must be {settings.LLM_MAX_INPUT_CHARS:,} characters or fewer.',
+            400,
+        )
+
+    try:
+        with transaction.atomic():
+            item, created = SavedAnalysis.objects.update_or_create(
+                user=user,
+                session_id=session_id,
+                defaults={
+                    'name': state['name'] or default_chat_name(messages),
+                    'text': text,
+                    'messages': messages,
+                    'analysis': state['analysis'] or {},
+                    'analysis_text': state['analysisText'],
+                },
+            )
+    except IntegrityError:
+        logger.info('Chat save conflicted user_id=%s session_id=%s', user.id, session_id)
+        return _error('Could not save this chat. Please try again.', 409)
+
+    logger.info(
+        'Chat %s user_id=%s session_id=%s messages=%s has_analysis=%s',
+        'created' if created else 'updated',
+        user.id,
+        session_id,
+        len(messages),
+        bool(state['analysis']),
+    )
+    return _json_response({'chat': _serialize_chat(item)}, status=201 if created else 200)
+
+
+# ---------------------------------------------------------------------------
+# Temporary storage (Redis, TTL-based active chats)
 # ---------------------------------------------------------------------------
 
 
@@ -430,25 +543,30 @@ def saved_analyses(request):
 def review_session(request, session_id):
     if request.method == 'GET':
         try:
-            messages = load_session_messages(session_id)
+            state = load_session_state(session_id)
         except ReviewSessionError:
             logger.exception('Review session load failed session_id=%s', session_id)
             return _error('Temporary storage is unavailable. Please try again.', 503)
-        if messages is None:
+        if state is None:
             logger.info('Review session not found session_id=%s', session_id)
             return _error('This temporary review session has expired or does not exist.', 404)
-        logger.debug('Review session loaded session_id=%s messages=%s', session_id, len(messages))
+        logger.debug(
+            'Review session loaded session_id=%s messages=%s has_analysis=%s',
+            session_id,
+            len(state['messages']),
+            bool(state['analysis']),
+        )
         return _json_response(
             {
                 'sessionId': str(session_id),
-                'messages': messages,
+                **state,
                 'expiresInSeconds': settings.REVIEW_SESSION_TTL_SECONDS,
             }
         )
 
     if request.method == 'DELETE':
         try:
-            delete_session_messages(session_id)
+            delete_session_state(session_id)
         except ReviewSessionError:
             logger.exception('Review session delete failed session_id=%s', session_id)
             return _error('Temporary storage is unavailable. Please try again.', 503)
@@ -458,20 +576,24 @@ def review_session(request, session_id):
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
-    messages = payload.get('messages')
     try:
-        cleaned = save_session_messages(session_id, messages)
+        state = save_session_state(session_id, payload)
     except ValueError as exc:
         logger.info('Review session save rejected session_id=%s reason=%s', session_id, exc)
         return _error(str(exc), 400)
     except ReviewSessionError:
         logger.exception('Review session save failed session_id=%s', session_id)
         return _error('Temporary storage is unavailable. Please try again.', 503)
-    logger.info('Review session saved session_id=%s messages=%s', session_id, len(cleaned))
+    logger.info(
+        'Review session saved session_id=%s messages=%s has_analysis=%s',
+        session_id,
+        len(state['messages']),
+        bool(state['analysis']),
+    )
     return _json_response(
         {
             'sessionId': str(session_id),
-            'messages': cleaned,
+            **state,
             'expiresInSeconds': settings.REVIEW_SESSION_TTL_SECONDS,
         }
     )

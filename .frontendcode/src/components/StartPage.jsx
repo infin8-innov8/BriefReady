@@ -15,7 +15,7 @@ import {
   Target,
   WarningCircle,
 } from '@phosphor-icons/react'
-import { listSavedRequests, saveRequestToAccount } from '../api'
+import { listChats, listSavedRequests, saveRequestToAccount } from '../api'
 import { samples } from '../data/samples'
 import { UnderlineScribble } from './Doodles'
 
@@ -32,7 +32,27 @@ function getInitials(user) {
     .toUpperCase()
 }
 
-export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome, onReviewRequest }) {
+function formatChatTime(isoDate) {
+  const date = new Date(isoDate)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat(undefined, {
+    day: '2-digit',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
+export default function StartPage({
+  user,
+  initialText = '',
+  activeChat = null,
+  chatsVersion = 0,
+  onOpenAuth,
+  onGoHome,
+  onReviewRequest,
+  onOpenChat,
+}) {
   const [text, setText] = useState(initialText || '')
   const [error, setError] = useState('')
   const [saveError, setSaveError] = useState('')
@@ -41,6 +61,9 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
   const [savedRequests, setSavedRequests] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [chats, setChats] = useState([])
+  const [chatsLoading, setChatsLoading] = useState(false)
+  const [chatsError, setChatsError] = useState('')
   const textareaRef = useRef(null)
 
   useEffect(() => {
@@ -82,6 +105,37 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
       active = false
     }
   }, [user?.email])
+
+  useEffect(() => {
+    let active = true
+    if (!user?.email) {
+      setChats([])
+      setChatsError('')
+      setChatsLoading(false)
+      return undefined
+    }
+
+    setChatsLoading(true)
+    setChatsError('')
+    listChats()
+      .then((items) => {
+        if (active) setChats(items)
+      })
+      .catch((error) => {
+        if (!active) return
+        if (error?.status === 401) {
+          setChats([])
+          return
+        }
+        setChatsError(error?.message || 'Could not load your chats.')
+      })
+      .finally(() => {
+        if (active) setChatsLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [user?.email, chatsVersion])
 
   function loadSavedRequest(item) {
     setText(item.text)
@@ -375,6 +429,93 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
                 >
                   Sign in or create account
                   <ArrowRight size={16} weight="bold" />
+                </button>
+              </div>
+            )}
+
+            {user && (
+              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
+                    <ClockCounterClockwise size={17} className="text-teal" />
+                    Your chats
+                  </p>
+                  {!chatsLoading && chats.length > 0 && (
+                    <span className="rounded-full bg-soft px-2.5 py-1 text-[11px] font-bold text-muted">
+                      {chats.length}
+                    </span>
+                  )}
+                </div>
+
+                {chatsLoading && (
+                  <p className="mt-4 text-sm text-muted">Loading your chats…</p>
+                )}
+                {chatsError && (
+                  <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
+                    <WarningCircle size={16} className="mt-0.5 shrink-0" />
+                    {chatsError}
+                  </p>
+                )}
+                {!chatsLoading && !chatsError && chats.length === 0 && (
+                  <p className="mt-4 text-sm leading-6 text-muted">
+                    No chats yet. Paste a client request to start your first one.
+                  </p>
+                )}
+                {!chatsLoading && chats.length > 0 && (
+                  <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1">
+                    {chats.slice(0, 20).map((chat) => (
+                      <button
+                        key={chat.sessionId}
+                        type="button"
+                        onClick={() => onOpenChat(chat)}
+                        aria-label={`Open chat ${chat.name}`}
+                        className="block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
+                      >
+                        <span className="flex items-start justify-between gap-2">
+                          <span className="line-clamp-2 text-sm font-bold leading-5 text-navy">
+                            {chat.name}
+                          </span>
+                          {chat.messageCount > 1 && (
+                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-muted ring-1 ring-line">
+                              {chat.messageCount} messages
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted">
+                          {chat.text}
+                        </span>
+                        <span className="mt-1.5 block text-[11px] font-semibold text-muted">
+                          {formatChatTime(chat.updatedAt)}
+                          {chat.hasAnalysis ? ' · Review saved' : ' · No review yet'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!user && activeChat && (
+              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
+                  <ChatCircleDots size={17} className="text-teal" />
+                  Current temporary chat
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenChat(activeChat)}
+                  aria-label={`Open chat ${activeChat.name}`}
+                  className="mt-4 block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
+                >
+                  <span className="line-clamp-2 block text-sm font-bold leading-5 text-navy">
+                    {activeChat.name}
+                  </span>
+                  <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted">
+                    {activeChat.preview}
+                  </span>
+                  <span className="mt-1.5 block text-[11px] font-semibold text-muted">
+                    Temporary · sign in to keep old chats
+                  </span>
                 </button>
               </div>
             )}

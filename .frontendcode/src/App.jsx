@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   CaretDown,
@@ -41,8 +41,9 @@ import UserMenu from './components/UserMenu'
 import { clearUser, loadUser, refreshCurrentUser, signOutAccount } from './auth'
 import {
   createReviewSessionId,
-  deleteReviewSession,
+  getChatFromAccount,
   loadReviewSession,
+  saveChatToAccount,
   saveReviewSession,
 } from './api'
 
@@ -87,6 +88,31 @@ function sanitizeStoredMessages(value) {
           ? message.createdAt
           : new Date().toISOString(),
     }))
+}
+
+const MAX_CHAT_NAME_LENGTH = 80
+
+function cleanChatName(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT_NAME_LENGTH)
+}
+
+function defaultChatNameFromMessages(value) {
+  const firstText = Array.isArray(value)
+    ? value.find((message) => typeof message?.text === 'string' && message.text.trim())?.text
+    : ''
+  const collapsed = ' '.join(firstText.split())
+  if (collapsed.length <= MAX_CHAT_NAME_LENGTH) return collapsed
+  return `${collapsed.slice(0, MAX_CHAT_NAME_LENGTH - 1).trimEnd()}…`
+}
+
+function buildAnalysisRecord(analysis, analysisText) {
+  if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis)) return null
+  if (Object.keys(analysis).length === 0) return null
+  return {
+    text: typeof analysisText === 'string' ? analysisText : '',
+    analysis,
+  }
 }
 
 // Only the opaque session id lives in sessionStorage. Temporary client wording
@@ -179,13 +205,91 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [route, setRoute] = useState(() => getRoute())
   const [messages, setMessages] = useState([])
+  const [chatName, setChatName] = useState('')
+  const [analysisRecord, setAnalysisRecord] = useState(null)
+  const [sessionId, setSessionId] = useState(() => readReviewSessionId())
   const [sessionReady, setSessionReady] = useState(false)
   const [sessionError, setSessionError] = useState('')
+  const [autosaveStatus, setAutosaveStatus] = useState('idle')
+  const [autosaveError, setAutosaveError] = useState('')
+  const [chatsVersion, setChatsVersion] = useState(0)
   const [user, setUser] = useState(() => loadUser())
   const [authMode, setAuthMode] = useState(null)
-  const sessionIdRef = useRef(readReviewSessionId())
   const syncQueueRef = useRef(Promise.resolve())
   const hasLocalActivityRef = useRef(false)
+  const saveVersionRef = useRef(0)
+  const latestSnapshotRef = useRef({ name: '', messages: [], analysis: null, analysisText: '' })
+
+  const snapshot = useMemo(
+    () => ({
+      name: cleanChatName(chatName),
+      messages,
+      analysis: analysisRecord?.analysis ?? null,
+      analysisText: analysisRecord?.text ?? '',
+    }),
+    [chatName, messages, analysisRecord],
+  )
+
+  useEffect(() => {
+    latestSnapshotRef.current = snapshot
+  }, [snapshot])
+
+  const enqueueChatSave = useCallback((targetSessionId, snapshotToSave, accountUser) => {
+    if (!targetSessionId || !snapshotToSave?.messages?.length) return
+    const version = ++saveVersionRef.current
+    setAutosaveStatus('saving')
+    setAutosaveError('')
+    syncQueueRef.current = syncQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        let temporaryError = null
+        let accountError = null
+        try {
+          await saveReviewSession(targetSessionId, snapshotToSave)
+        } catch (error) {
+          temporaryError = error
+        }
+        if (accountUser) {
+          try {
+            await saveChatToAccount(targetSessionId, snapshotToSave)
+          } catch (error) {
+            accountError = error
+          }
+        }
+
+        if (version === saveVersionRef.current) {
+          setSessionError(
+            temporaryError
+              ? temporaryError?.message ||
+                  'Temporary storage is unavailable. Your messages may not persist.'
+              : '',
+          )
+          setAutosaveError(
+            accountError
+              ? accountError?.status === 401
+                ? 'Your session has expired. Sign in again to sync this chat to your account.'
+                : accountError?.message || 'Could not autosave this chat. Please try again.'
+              : '',
+          )
+          setAutosaveStatus(temporaryError || accountError ? 'error' : 'saved')
+        }
+        if (accountUser && !accountError) setChatsVersion((value) => value + 1)
+      })
+  }, [])
+
+  const handleAnalysisChange = useCallback((record) => {
+    if (!record?.analysis || typeof record.analysis !== 'object') return
+    hasLocalActivityRef.current = true
+    setAnalysisRecord({
+      text: typeof record.text === 'string' ? record.text : '',
+      analysis: record.analysis,
+    })
+  }, [])
+
+  const handleAuthenticated = useCallback((account) => {
+    setUser(account)
+    setAuthMode(null)
+  }, [])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16)
@@ -221,8 +325,10 @@ function App() {
     let active = true
 
     async function hydrateReviewSession() {
-      let sessionId = readReviewSessionId()
+      let hydratedSessionId = readReviewSessionId()
       let initialMessages = []
+      let initialName = ''
+      let initialAnalysis = null
       let legacyMessages = []
       let legacyRequestText = ''
 
@@ -240,18 +346,46 @@ function App() {
           initialMessages = legacyMessages.length
             ? legacyMessages
             : [createMessage(legacyRequestText)]
-          sessionId = sessionId || createReviewSessionId()
-          await saveReviewSession(sessionId, initialMessages)
-          storeReviewSessionId(sessionId)
+          initialName = defaultChatNameFromMessages(initialMessages)
+          hydratedSessionId = hydratedSessionId || createReviewSessionId()
+          await saveReviewSession(hydratedSessionId, {
+            name: initialName,
+            messages: initialMessages,
+            analysis: null,
+            analysisText: '',
+          })
+          storeReviewSessionId(hydratedSessionId)
           window.sessionStorage.removeItem(LEGACY_REVIEW_MESSAGES_KEY)
           window.sessionStorage.removeItem(LEGACY_REQUEST_TEXT_KEY)
-        } else if (sessionId) {
-          const loaded = await loadReviewSession(sessionId)
+        } else if (hydratedSessionId) {
+          const loaded = await loadReviewSession(hydratedSessionId)
           if (loaded === null) {
-            removeReviewSessionId()
-            sessionId = ''
+            let accountChat = null
+            const cachedUser = loadUser()
+            if (cachedUser?.email) {
+              try {
+                accountChat = await getChatFromAccount(hydratedSessionId)
+              } catch {
+                accountChat = null
+              }
+            }
+            if (accountChat) {
+              initialMessages = sanitizeStoredMessages(accountChat.messages)
+              initialName =
+                cleanChatName(accountChat.name) || defaultChatNameFromMessages(initialMessages)
+              initialAnalysis = buildAnalysisRecord(
+                accountChat.analysis,
+                accountChat.analysisText,
+              )
+            } else {
+              removeReviewSessionId()
+              hydratedSessionId = ''
+            }
           } else {
-            initialMessages = loaded
+            initialMessages = sanitizeStoredMessages(loaded.messages)
+            initialName =
+              cleanChatName(loaded.name) || defaultChatNameFromMessages(initialMessages)
+            initialAnalysis = buildAnalysisRecord(loaded.analysis, loaded.analysisText)
           }
         }
       } catch (error) {
@@ -259,16 +393,19 @@ function App() {
         setSessionError(
           error?.message || 'Temporary storage is unavailable. Your messages may not persist.',
         )
-        if (!sessionId && initialMessages.length) {
-          sessionId = createReviewSessionId()
-          storeReviewSessionId(sessionId)
+        if (!hydratedSessionId && initialMessages.length) {
+          hydratedSessionId = createReviewSessionId()
+          storeReviewSessionId(hydratedSessionId)
         }
       }
 
       if (!active) return
       if (!hasLocalActivityRef.current) {
-        sessionIdRef.current = sessionId
+        setSessionId(hydratedSessionId)
         setMessages(initialMessages)
+        setChatName(initialName)
+        setAnalysisRecord(initialAnalysis)
+        setAutosaveStatus(initialMessages.length ? 'saved' : 'idle')
       }
       setSessionReady(true)
     }
@@ -280,20 +417,12 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!sessionReady) return
-    const sessionId = sessionIdRef.current
-    if (!sessionId) return
-    const snapshot = messages
-    syncQueueRef.current = syncQueueRef.current
-      .catch(() => {})
-      .then(() => saveReviewSession(sessionId, snapshot))
-      .then(() => setSessionError(''))
-      .catch((error) => {
-        setSessionError(
-          error?.message || 'Temporary storage is unavailable. Your messages may not persist.',
-        )
-      })
-  }, [messages, sessionReady])
+    if (!sessionReady || !sessionId || !snapshot.messages.length) return undefined
+    const timer = window.setTimeout(() => {
+      enqueueChatSave(sessionId, snapshot, user?.email ? user : null)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [sessionReady, sessionId, snapshot, user, enqueueChatSave])
 
   useEffect(() => {
     if (route !== 'home') window.scrollTo({ top: 0, behavior: 'auto' })
@@ -316,22 +445,44 @@ function App() {
     })
   }
 
-  // A submitted request starts a fresh, timestamped message timeline in Redis.
+  function flushCurrentChat(accountUser = user) {
+    if (!sessionId || !latestSnapshotRef.current.messages.length) return
+    enqueueChatSave(sessionId, latestSnapshotRef.current, accountUser?.email ? accountUser : null)
+  }
+
+  // A submitted request starts a fresh, timestamped chat and automatically saves it.
   function handleReviewRequest(text) {
-    const previousSessionId = sessionIdRef.current
-    const sessionId = createReviewSessionId()
+    flushCurrentChat()
+    const nextSessionId = createReviewSessionId()
+    const firstMessage = createMessage(text)
     hasLocalActivityRef.current = true
-    sessionIdRef.current = sessionId
-    storeReviewSessionId(sessionId)
+    setSessionId(nextSessionId)
+    storeReviewSessionId(nextSessionId)
     setSessionError('')
-    setMessages([createMessage(text)])
+    setAutosaveError('')
+    setMessages([firstMessage])
+    setChatName(defaultChatNameFromMessages([firstMessage]))
+    setAnalysisRecord(null)
+    setAutosaveStatus('saving')
     setSessionReady(true)
-    if (previousSessionId && previousSessionId !== sessionId) {
-      syncQueueRef.current = syncQueueRef.current
-        .catch(() => {})
-        .then(() => deleteReviewSession(previousSessionId))
-        .catch(() => {})
-    }
+    goTo('/review')
+  }
+
+  function handleOpenChat(chat) {
+    if (!chat?.sessionId || !Array.isArray(chat.messages)) return
+    const nextMessages = sanitizeStoredMessages(chat.messages)
+    if (!nextMessages.length) return
+    if (chat.sessionId !== sessionId) flushCurrentChat()
+    hasLocalActivityRef.current = true
+    setSessionId(chat.sessionId)
+    storeReviewSessionId(chat.sessionId)
+    setMessages(nextMessages)
+    setChatName(cleanChatName(chat.name) || defaultChatNameFromMessages(nextMessages))
+    setAnalysisRecord(buildAnalysisRecord(chat.analysis, chat.analysisText))
+    setSessionError('')
+    setAutosaveError('')
+    setAutosaveStatus('saved')
+    setSessionReady(true)
     goTo('/review')
   }
 
@@ -349,20 +500,23 @@ function App() {
     )
   }
 
-  function handleStartNew() {
-    const previousSessionId = sessionIdRef.current
+  function handleChatNameChange(value) {
     hasLocalActivityRef.current = true
-    sessionIdRef.current = ''
+    setChatName(typeof value === 'string' ? value.slice(0, MAX_CHAT_NAME_LENGTH) : '')
+  }
+
+  function handleStartNew() {
+    flushCurrentChat()
+    hasLocalActivityRef.current = true
+    setSessionId('')
     removeReviewSessionId()
     setMessages([])
+    setChatName('')
+    setAnalysisRecord(null)
     setSessionError('')
+    setAutosaveError('')
+    setAutosaveStatus('idle')
     setSessionReady(true)
-    if (previousSessionId) {
-      syncQueueRef.current = syncQueueRef.current
-        .catch(() => {})
-        .then(() => deleteReviewSession(previousSessionId))
-        .catch(() => {})
-    }
     goTo('/start')
   }
 
@@ -381,16 +535,25 @@ function App() {
     setAuthMode(mode)
   }
 
-  function handleAuthenticated(account) {
-    setUser(account)
-    setAuthMode(null)
-  }
-
   function handleSignOut() {
+    flushCurrentChat(user)
     signOutAccount()
     clearUser()
     setUser(null)
   }
+
+  const activeGuestChat = useMemo(() => {
+    if (!sessionId || !messages.length) return null
+    return {
+      sessionId,
+      name: cleanChatName(chatName) || defaultChatNameFromMessages(messages),
+      messages,
+      analysis: analysisRecord?.analysis ?? null,
+      analysisText: analysisRecord?.text ?? '',
+      preview: messages[messages.length - 1]?.text || '',
+      messageCount: messages.length,
+    }
+  }, [sessionId, messages, chatName, analysisRecord])
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-paper text-ink">
@@ -487,9 +650,12 @@ function App() {
           <StartPage
             user={user}
             initialText={messages.map((message) => message.text).join('\n\n')}
+            activeChat={user ? null : activeGuestChat}
+            chatsVersion={chatsVersion}
             onOpenAuth={openAuth}
             onGoHome={() => goTo('/')}
             onReviewRequest={handleReviewRequest}
+            onOpenChat={handleOpenChat}
           />
         ) : route === 'review' ? (
           <ReviewPage
@@ -497,9 +663,15 @@ function App() {
             sessionReady={sessionReady}
             sessionError={sessionError}
             user={user}
+            chatName={chatName}
+            analysisRecord={analysisRecord}
+            autosaveStatus={autosaveStatus}
+            autosaveError={autosaveError}
             onOpenAuth={openAuth}
             onAddMessage={handleAddMessage}
             onEditMessage={handleUpdateMessage}
+            onChatNameChange={handleChatNameChange}
+            onAnalysisChange={handleAnalysisChange}
             onStartNew={handleStartNew}
           />
         ) : (

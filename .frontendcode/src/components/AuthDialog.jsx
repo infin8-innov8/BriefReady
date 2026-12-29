@@ -18,9 +18,11 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [code, setCode] = useState('')
   const [step, setStep] = useState('form')
   const [pending, setPending] = useState(null)
+  const [verifiedAccount, setVerifiedAccount] = useState(null)
   const [resendIn, setResendIn] = useState(0)
   const [info, setInfo] = useState('')
   const [error, setError] = useState('')
@@ -29,7 +31,9 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose()
+      if (event.key !== 'Escape') return
+      if (step === 'success' && verifiedAccount) onAuthenticated(verifiedAccount)
+      else onClose()
     }
 
     const previousOverflow = document.body.style.overflow
@@ -39,16 +43,27 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [onClose])
+  }, [onClose, onAuthenticated, step, verifiedAccount])
 
   useEffect(() => {
     setError('')
     setInfo('')
     setStep('form')
     setPending(null)
+    setVerifiedAccount(null)
     setCode('')
+    setConfirmPassword('')
     setResendIn(0)
   }, [mode])
+
+  useEffect(() => {
+    if (step !== 'success' || !verifiedAccount) return undefined
+    const timer = window.setTimeout(
+      () => onAuthenticated(verifiedAccount),
+      1800,
+    )
+    return () => window.clearTimeout(timer)
+  }, [step, verifiedAccount, onAuthenticated])
 
   useEffect(() => {
     if (step !== 'otp' || resendIn <= 0) return undefined
@@ -74,13 +89,22 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
       setError('Password must be at least 6 characters.')
       return
     }
+    if (isSignUp && password !== confirmPassword) {
+      setError('Passwords do not match.')
+      return
+    }
 
     setSubmitting(true)
     setError('')
     setInfo('')
     try {
       const challenge = isSignUp
-        ? await registerAccount({ name: cleanName, email: cleanEmail, password })
+        ? await registerAccount({
+            name: cleanName,
+            email: cleanEmail,
+            password,
+            confirmPassword,
+          })
         : await loginAccount({ email: cleanEmail, password })
       setPending({
         email: challenge.email || cleanEmail,
@@ -109,12 +133,20 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
     setInfo('')
     try {
       const account = await verifyEmailOtp({ ...pending, code })
-      onAuthenticated(account)
+      setVerifiedAccount(account)
+      setCode('')
+      setError('')
+      setStep('success')
     } catch (verifyError) {
       setError(verifyError?.message || 'Could not verify the code. Please try again.')
     } finally {
       setSubmitting(false)
     }
+  }
+
+  function handleClose() {
+    if (step === 'success' && verifiedAccount) onAuthenticated(verifiedAccount)
+    else onClose()
   }
 
   async function handleResend() {
@@ -143,19 +175,23 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
     setResendIn(0)
   }
 
-  const badgeLabel = step === 'otp'
-    ? isSignUp
-      ? 'Verify email'
-      : 'Two-step sign in'
-    : isSignUp
-      ? 'Create account'
-      : 'Welcome back'
+  const badgeLabel = step === 'success'
+    ? 'Verified'
+    : step === 'otp'
+      ? isSignUp
+        ? 'Verify email'
+        : 'Two-step sign in'
+      : isSignUp
+        ? 'Create account'
+        : 'Welcome back'
 
-  const heading = step === 'otp'
-    ? 'Check your inbox.'
-    : isSignUp
-      ? 'Save your briefs.'
-      : 'Sign in to BriefReady.'
+  const heading = step === 'success'
+    ? 'You’re verified.'
+    : step === 'otp'
+      ? 'Check your inbox.'
+      : isSignUp
+        ? 'Save your briefs.'
+        : 'Sign in to BriefReady.'
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto p-4">
@@ -163,7 +199,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
         type="button"
         aria-label="Close account dialog"
         className="fixed inset-0 cursor-default bg-navy-deep/55 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={handleClose}
       />
       <div
         role="dialog"
@@ -174,7 +210,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
         <button
           type="button"
           aria-label="Close"
-          onClick={onClose}
+          onClick={handleClose}
           className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-white text-muted transition hover:text-navy"
         >
           <X size={17} weight="bold" />
@@ -190,15 +226,33 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
           {heading}
         </h2>
         <p className="mt-2 text-sm leading-6 text-muted">
-          {step === 'otp'
-            ? `We sent a 6-digit code to ${pending?.email}. Enter it below to ${
-                isSignUp ? 'finish creating your account' : 'sign in'
-              }.`
-            : isSignUp
-              ? 'Create an account to save drafts and revisit them later. We’ll email a code to verify it’s you.'
-              : 'Sign in to unlock saved drafts and request history on any device. We’ll email a one-time code to verify it’s you.'}
+          {step === 'success'
+            ? 'Your email is verified and you’re signed in. Opening BriefReady now…'
+            : step === 'otp'
+              ? `We sent a 6-digit code to ${pending?.email}. Enter it below to ${
+                  isSignUp ? 'finish creating your account' : 'sign in'
+                }.`
+              : isSignUp
+                ? 'Create an account to save drafts and revisit them later. We’ll email a code to verify it’s you.'
+                : 'Sign in to unlock saved drafts and request history on any device. We’ll email a one-time code to verify it’s you.'}
         </p>
 
+        {step === 'success' ? (
+          <div role="status" className="mt-6 space-y-4">
+            <p className="flex items-start gap-2.5 rounded-2xl border border-confirmed/25 bg-confirmed-bg px-4 py-3.5 text-sm font-semibold leading-6 text-confirmed">
+              <CheckCircle size={20} weight="fill" className="mt-0.5 shrink-0" />
+              Verification successful. Your BriefReady account is ready.
+            </p>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy px-5 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
+            >
+              Continue to BriefReady
+              <ArrowRight size={16} weight="bold" />
+            </button>
+          </div>
+        ) : (
         <form onSubmit={step === 'otp' ? handleVerify : handleSubmit} className="mt-6 space-y-4">
           {step === 'otp' ? (
             <>
@@ -298,6 +352,28 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                   />
                 </span>
               </label>
+
+              {isSignUp && (
+                <label className="block">
+                  <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">
+                    Confirm password
+                  </span>
+                  <span className="relative mt-1.5 block">
+                    <Lock
+                      size={17}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      placeholder="Re-enter your password"
+                      className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                    />
+                  </span>
+                </label>
+              )}
             </>
           )}
 
@@ -332,6 +408,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
             <ArrowRight size={16} weight="bold" />
           </button>
         </form>
+        )}
 
         {step === 'form' && (
           <p className="mt-4 text-center text-xs text-muted">

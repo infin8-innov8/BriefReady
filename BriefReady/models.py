@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -73,13 +74,23 @@ class SavedAnalysis(models.Model):
         on_delete=models.CASCADE,
         related_name='saved_analyses',
     )
+    session_id = models.UUIDField(default=uuid.uuid4, editable=False, db_index=True)
+    name = models.CharField(max_length=120, blank=True, default='')
     text = models.TextField()
     messages = models.JSONField(default=list)
     analysis = models.JSONField(default=dict)
+    analysis_text = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
     class Meta:
-        ordering = ['-created_at']
+        ordering = ['-updated_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'session_id'],
+                name='unique_chat_session_per_user',
+            ),
+        ]
 
 
 class EmailOTP(models.Model):

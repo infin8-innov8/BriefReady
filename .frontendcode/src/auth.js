@@ -56,11 +56,11 @@ export function clearUser() {
   removeLegacyAccount()
 }
 
-export async function registerAccount({ name, email, password }) {
+export async function registerAccount({ name, email, password, confirmPassword }) {
   return apiFetch('/api/auth/register/', {
     method: 'POST',
     auth: false,
-    body: { name, email, password },
+    body: { name, email, password, confirm_password: confirmPassword },
   })
 }
 

@@ -1,21 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowClockwise,
-  ArrowLeft,
   ArrowRight,
   Check,
-  CheckCircle,
   Copy,
   FloppyDisk,
   LockKey,
-  Quotes,
+  PencilSimple,
+  Plus,
   ShieldCheck,
   Sparkle,
   WarningCircle,
+  X,
 } from '@phosphor-icons/react'
-import { analyzeClientRequest } from '../api'
+import { analyzeClientRequest, saveAnalysisToAccount } from '../api'
 import { priorityStyles } from '../data/samples'
-import { UnderlineScribble } from './Doodles'
 
 // The tabs map directly to the structured sections returned by /api/analyze/.
 const tabs = [
@@ -25,23 +24,61 @@ const tabs = [
   { id: 'questions', label: 'Questions' },
 ]
 
-// Saved results are a signed-in, browser-local convenience feature. They are
-// never written to the backend database.
-const SAVED_ANALYSES_KEY = 'briefready_saved_analyses'
+const MAX_TOTAL_CHARS = 5000
 
 function Backdrop() {
   return (
     <div className="pointer-events-none absolute inset-0">
-      <div className="paper-grid absolute inset-x-0 top-0 h-[420px] opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-      <div className="absolute -right-32 top-24 h-[440px] w-[440px] rounded-full bg-[#d8eef2] blur-3xl opacity-60" />
-      <div className="absolute -left-24 top-64 h-[320px] w-[320px] rounded-full bg-[#fff0cf] blur-3xl opacity-50" />
+      <div className="paper-grid absolute inset-x-0 top-0 h-[360px] opacity-35 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+      <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-[#d8eef2] blur-3xl opacity-55" />
+      <div className="absolute -left-24 top-64 h-[300px] w-[300px] rounded-full bg-[#fff0cf] blur-3xl opacity-45" />
     </div>
   )
 }
 
+function formatCreatedAt(isoDate) {
+  const date = new Date(isoDate)
+  if (Number.isNaN(date.getTime())) return 'Just now'
+  return new Intl.DateTimeFormat(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
+// Prefer the async Clipboard API, with a legacy fallback for browsers or
+// headless environments where clipboard permission is unavailable.
+async function writeClipboardText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fall through to the temporary textarea approach.
+    }
+  }
+
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const copied = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return copied
+  } catch {
+    return false
+  }
+}
+
 // Render the original message while preserving exact casing from the source,
 // even though quote lookup is case-insensitive.
-function MessageWithHighlight({ text, quote }) {
+function TextWithHighlight({ text, quote }) {
   if (!quote) return text
   const index = text.toLowerCase().indexOf(quote.toLowerCase())
   if (index === -1) return text
@@ -54,72 +91,246 @@ function MessageWithHighlight({ text, quote }) {
   )
 }
 
+const DRAFT_BRIEF_FIELDS = [
+  ['project_goal', 'Project goal'],
+  ['target_users', 'Target users'],
+  ['scope_and_pages', 'Scope & pages'],
+  ['core_features', 'Core features'],
+  ['content_and_asset_ownership', 'Content & asset ownership'],
+  ['timeline_and_deadline', 'Timeline & deadline'],
+  ['constraints_and_quality', 'Constraints & quality'],
+  ['definition_of_done', 'Definition of done'],
+]
+
+function isPendingValue(value) {
+  if (Array.isArray(value)) {
+    return (
+      value.length === 0 ||
+      value.every((item) => String(item).trim().toLowerCase().startsWith('to be confirmed'))
+    )
+  }
+  return !value || String(value).trim().toLowerCase().startsWith('to be confirmed')
+}
+
+function getDraftBriefRows(draftBrief) {
+  return DRAFT_BRIEF_FIELDS.map(([key, label]) => {
+    const rawValue = draftBrief?.[key]
+    const value = Array.isArray(rawValue)
+      ? rawValue
+          .map((item) => String(item).trim())
+          .filter(Boolean)
+          .join(' · ')
+      : String(rawValue || 'To be confirmed').trim()
+    return {
+      label,
+      value: value || 'To be confirmed',
+      pending: isPendingValue(rawValue),
+    }
+  })
+}
+
 // Build plain-text clipboard output for the active analysis tab.
 function buildTabCopyText(tab, analysis) {
   if (tab === 'brief') {
-    return analysis.brief
-      .map((row) => `${row.label}: ${row.value}${row.pending ? ' [To be confirmed]' : ''}`)
+    return getDraftBriefRows(analysis.draft_brief)
+      .map((row) => `${row.label}: ${row.value}`)
       .join('\n')
   }
   if (tab === 'checklist') {
-    return analysis.checklist
-      .map((item) => `- ${item.text}${item.pending ? ' (To be confirmed)' : ''}`)
+    return analysis.deliverables_checklist
+      .map(
+        (item) =>
+          `- ${item.item}${item.status === 'Confirmed' ? '' : ' [To be confirmed]'}`,
+      )
       .join('\n')
   }
   if (tab === 'questions') {
-    return buildQuestionsCopyText(analysis)
+    return analysis.client_questions
+      .map((question, index) => `${index + 1}. [${question.priority}] ${question.question}`)
+      .join('\n')
   }
 
-  const confirmed = analysis.confirmed
-    .map((item) => `- ${item.label}: "${item.quote}"`)
+  const confirmed = analysis.confirmed_requirements
+    .map((item) => `- [${item.category}] ${item.requirement}: "${item.quote}"`)
     .join('\n')
-  const unclear = analysis.unclear
-    .map((item) => `- ${item.label}: "${item.quote}" — ${item.why}`)
+  const unclear = analysis.unclear_items
+    .map(
+      (item) =>
+        `- "${item.vague_phrase}" — ${item.why_unclear} Risk: ${item.project_specific_risk}`,
+    )
     .join('\n')
-  const missing = analysis.missing.map((item) => `- ${item}`).join('\n')
-  return `CONFIRMED\n${confirmed || '- None'}\n\nUNCLEAR\n${unclear || '- None'}\n\nMISSING\n${missing || '- None'}`
+  const missing = analysis.missing_decisions_and_doubts
+    .map((item) => `- [${item.category}] ${item.topic}: ${item.why_it_matters}`)
+    .join('\n')
+  return `PROJECT TYPE\n${analysis.project_type_detected}\n\nCONFIRMED\n${
+    confirmed || '- None'
+  }\n\nUNCLEAR\n${unclear || '- None'}\n\nMISSING\n${missing || '- None'}`
 }
 
-function buildQuestionsCopyText(analysis) {
-  return analysis.questions
-    .map((question, index) => `${index + 1}. [${question.priority}] ${question.text}`)
-    .join('\n')
+// Each client wording is shown in its own timestamped box and can be edited
+// inline. Saving triggers a fresh analysis through the parent's message state.
+function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(message.text)
+  const [editError, setEditError] = useState('')
+
+  useEffect(() => {
+    if (!editing) setDraft(message.text)
+  }, [message.text, editing])
+
+  function beginEditing() {
+    setDraft(message.text)
+    setEditError('')
+    setEditing(true)
+  }
+
+  function cancelEditing() {
+    setDraft(message.text)
+    setEditError('')
+    setEditing(false)
+  }
+
+  function saveEdit() {
+    const cleanedDraft = draft.trim()
+    if (!cleanedDraft) {
+      setEditError('Message cannot be empty.')
+      return
+    }
+    if (cleanedDraft.length > maxLength) {
+      setEditError(`Keep this message within ${maxLength.toLocaleString()} characters.`)
+      return
+    }
+    if (cleanedDraft !== message.text) onSave(message.id, cleanedDraft)
+    setEditing(false)
+    setEditError('')
+  }
+
+  return (
+    <article className="rounded-2xl border border-line bg-white p-4 soft-shadow">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">
+            Message {index + 1}
+          </p>
+          <p className="mt-1 text-[11px] font-medium text-muted/80">
+            Created {formatCreatedAt(message.createdAt)}
+          </p>
+        </div>
+
+        {editing ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={cancelEditing}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold text-muted transition hover:text-navy"
+            >
+              <X size={13} weight="bold" />
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={saveEdit}
+              className="inline-flex items-center gap-1.5 rounded-full bg-navy px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-blue"
+            >
+              <Check size={13} weight="bold" />
+              Save
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={beginEditing}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
+          >
+            <PencilSimple size={13} />
+            Edit
+          </button>
+        )}
+      </div>
+
+      {editing ? (
+        <>
+          <textarea
+            value={draft}
+            maxLength={Math.max(1, maxLength)}
+            onChange={(event) => {
+              setDraft(event.target.value)
+              if (editError) setEditError('')
+            }}
+            rows={5}
+            aria-label={`Edit message ${index + 1}`}
+            className="mt-3 w-full resize-y rounded-xl border border-teal/40 bg-paper/70 p-3.5 text-sm leading-6 text-ink outline-none focus:border-teal focus:bg-white focus:ring-2 focus:ring-teal/15"
+          />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+            <span className={editError ? 'font-semibold text-missing' : ''}>
+              {editError || 'Saving re-runs the review with this update.'}
+            </span>
+            <span>
+              {draft.length.toLocaleString()} / {Math.max(1, maxLength).toLocaleString()}
+            </span>
+          </div>
+        </>
+      ) : (
+        <blockquote className="mt-3 rounded-xl rounded-tl-sm border border-line bg-paper/70 p-4 text-sm leading-7 text-ink">
+          <TextWithHighlight text={message.text} quote={activeQuote} />
+        </blockquote>
+      )}
+    </article>
+  )
 }
 
-// Step 2 of the product flow: show loading, error and result states for the
-// client request, keeping every unresolved detail visibly marked as pending.
+// Step 2 of the product flow: keep a timeline of client messages on the left
+// and the source-grounded review on the right.
 export default function ReviewPage({
-  requestText,
+  messages,
+  sessionReady,
+  sessionError,
   user,
   onOpenAuth,
-  onEditRequest,
+  onAddMessage,
+  onEditMessage,
   onStartNew,
-  onGoHome,
 }) {
-  const cleanedText = (requestText || '').trim()
+  const safeMessages = Array.isArray(messages) ? messages : []
+  const combinedText = useMemo(
+    () => safeMessages.map((message) => message.text.trim()).filter(Boolean).join('\n\n'),
+    [safeMessages],
+  )
+  const hasMessages = safeMessages.length > 0 && combinedText.length > 0
+
   const [analysis, setAnalysis] = useState(null)
-  const [loading, setLoading] = useState(Boolean(cleanedText))
+  const [loading, setLoading] = useState(Boolean(hasMessages))
   const [error, setError] = useState('')
   const [retryNonce, setRetryNonce] = useState(0)
   const [activeTab, setActiveTab] = useState('review')
   const [activeQuote, setActiveQuote] = useState(null)
   const [copiedTarget, setCopiedTarget] = useState(null)
   const [resultSaved, setResultSaved] = useState(false)
+  const [savingResult, setSavingResult] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [showAddMessage, setShowAddMessage] = useState(false)
+  const [newMessage, setNewMessage] = useState('')
+  const [addError, setAddError] = useState('')
 
-  // Reset transient viewer state whenever the underlying client request changes.
+  const remainingForNewMessage = Math.max(
+    0,
+    MAX_TOTAL_CHARS - combinedText.length - (safeMessages.length ? 2 : 0),
+  )
+
+  // Reset transient viewer state whenever the underlying client wording changes.
   useEffect(() => {
     setActiveTab('review')
     setActiveQuote(null)
     setCopiedTarget(null)
     setResultSaved(false)
+    setSavingResult(false)
     setSaveError('')
-  }, [cleanedText])
+  }, [combinedText])
 
-  // Fetch analysis on mount, when the request changes, or when Retry increments
-  // retryNonce. The active flag ignores stale responses after unmount/re-submit.
+  // Fetch analysis on mount, when messages are added/edited, or on Retry.
+  // The active flag ignores stale responses after unmount or a newer edit.
   useEffect(() => {
-    if (!cleanedText) {
+    if (!hasMessages) {
       setLoading(false)
       setAnalysis(null)
       setError('')
@@ -131,7 +342,7 @@ export default function ReviewPage({
     setError('')
     setAnalysis(null)
 
-    analyzeClientRequest(cleanedText)
+    analyzeClientRequest(combinedText)
       .then((result) => {
         if (!active) return
         setAnalysis(result)
@@ -149,46 +360,41 @@ export default function ReviewPage({
     return () => {
       active = false
     }
-  }, [cleanedText, retryNonce])
+  }, [combinedText, hasMessages, retryNonce])
 
   async function copyToClipboard(target, text) {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopiedTarget(target)
-      window.setTimeout(() => setCopiedTarget(null), 1800)
-    } catch {
-      setCopiedTarget(null)
-    }
+    const copied = await writeClipboardText(text)
+    if (!copied) return
+    setCopiedTarget(target)
+    window.setTimeout(() => setCopiedTarget(null), 1800)
   }
 
   // Guests are prompted to sign up before saving; signed-in results are stored
-  // locally under the user's email, capped at the 10 most recent analyses.
-  function handleSaveResult() {
+  // permanently in PostgreSQL under the authenticated account.
+  async function handleSaveResult() {
     if (!user) {
       onOpenAuth('signup')
       return
     }
-    if (!analysis) return
+    if (!analysis || savingResult || resultSaved) return
 
+    setSavingResult(true)
+    setSaveError('')
     try {
-      const key = `${SAVED_ANALYSES_KEY}:${user.email}`
-      let existing = []
-      try {
-        const parsed = JSON.parse(window.localStorage.getItem(key) || '[]')
-        existing = Array.isArray(parsed) ? parsed : []
-      } catch {
-        existing = []
-      }
-
-      const next = [
-        { id: Date.now(), text: cleanedText, analysis, savedAt: new Date().toISOString() },
-        ...existing,
-      ].slice(0, 10)
-      window.localStorage.setItem(key, JSON.stringify(next))
+      await saveAnalysisToAccount({
+        text: combinedText,
+        messages: safeMessages,
+        analysis,
+      })
       setResultSaved(true)
-      setSaveError('')
-    } catch {
-      setSaveError('This browser could not save the analysis. Check your storage settings and try again.')
+    } catch (error) {
+      if (error?.status === 401) {
+        setSaveError('Your session has expired. Sign in again to save this result.')
+      } else {
+        setSaveError(error?.message || 'Could not save the analysis. Please try again.')
+      }
+    } finally {
+      setSavingResult(false)
     }
   }
 
@@ -196,369 +402,355 @@ export default function ReviewPage({
     setActiveQuote((current) => (current === quote ? null : quote))
   }
 
-  const isLoading = loading
-  const isEmpty = !cleanedText
+  function handleAddMessageSubmit(event) {
+    event.preventDefault()
+    const cleanedMessage = newMessage.trim()
+    if (!cleanedMessage) {
+      setAddError('Paste the client’s message before adding.')
+      return
+    }
+    if (cleanedMessage.length > remainingForNewMessage) {
+      setAddError(
+        `You can add up to ${remainingForNewMessage.toLocaleString()} more characters.`,
+      )
+      return
+    }
+
+    onAddMessage(cleanedMessage)
+    setNewMessage('')
+    setAddError('')
+    setShowAddMessage(false)
+  }
+
+  const isLoading = loading || (hasMessages && !analysis && !error)
   const hasError = Boolean(error) && !isLoading
   const hasResult = Boolean(analysis) && !isLoading && !hasError
 
+  if (!sessionReady) {
+    return (
+      <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32">
+        <Backdrop />
+        <div className="relative mx-auto max-w-2xl px-5 sm:px-8">
+          <div className="rounded-[28px] border border-line bg-white p-8 text-center soft-shadow sm:p-10">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/10 text-teal">
+              <Sparkle size={22} weight="fill" />
+            </span>
+            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-navy sm:text-4xl">
+              Restoring your review…
+            </h1>
+            <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
+              Loading the temporary client messages from your review session.
+            </p>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (!hasMessages) {
+    return (
+      <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32">
+        <Backdrop />
+        <div className="relative mx-auto max-w-2xl px-5 sm:px-8">
+          <div className="rounded-[28px] border border-line bg-white p-8 text-center soft-shadow sm:p-10">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/10 text-teal">
+              <Sparkle size={22} weight="fill" />
+            </span>
+            <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-navy sm:text-4xl">
+              No client message yet.
+            </h1>
+            <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
+              Paste a client message to start a review.
+            </p>
+            <button
+              type="button"
+              onClick={onStartNew}
+              className="group mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
+            >
+              Paste a request
+              <ArrowRight
+                size={17}
+                weight="bold"
+                className="transition-transform group-hover:translate-x-0.5"
+              />
+            </button>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   return (
-    <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32 lg:pb-28 lg:pt-36">
+    <section className="relative overflow-hidden pb-16 pt-28 sm:pt-32 lg:pb-20 lg:pt-32">
       <Backdrop />
 
       <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={isEmpty ? onGoHome : onEditRequest}
-            className="inline-flex items-center gap-2 text-sm font-bold text-muted transition hover:text-navy"
-          >
-            <ArrowLeft size={16} weight="bold" />
-            {isEmpty ? 'Back to home' : 'Edit request'}
-          </button>
+          <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+            <Sparkle size={13} weight="fill" />
+            Review
+          </div>
 
           {hasResult && (
             <button
               type="button"
               onClick={handleSaveResult}
-              disabled={resultSaved}
+              disabled={resultSaved || savingResult}
               className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-bold transition ${
                 resultSaved
                   ? 'cursor-default border-confirmed/25 bg-confirmed-bg text-confirmed'
-                  : 'border-line bg-white text-navy hover:border-teal/50 hover:bg-soft'
+                  : 'border-line bg-white text-navy hover:border-teal/50 hover:bg-soft disabled:cursor-wait disabled:opacity-70'
               }`}
             >
               {user ? (
-                resultSaved ? <Check size={15} weight="bold" /> : <FloppyDisk size={15} />
+                resultSaved ? (
+                  <Check size={15} weight="bold" />
+                ) : (
+                  <FloppyDisk size={15} />
+                )
               ) : (
                 <LockKey size={15} />
               )}
               {user
                 ? resultSaved
-                  ? 'Result saved on this device'
-                  : 'Save result'
+                  ? 'Result saved to your account'
+                  : savingResult
+                    ? 'Saving…'
+                    : 'Save result'
                 : 'Sign in to save result'}
             </button>
           )}
         </div>
 
-        <div className="mt-7">
-          <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
-            <Sparkle size={13} weight="fill" />
-            Step 2 of 3 · Analysis
-          </div>
-
-          {isEmpty ? (
-            <>
-              <h1 className="mt-5 max-w-[760px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[54px] lg:text-[60px] text-balance">
-                No client request to review yet.
-              </h1>
-              <p className="mt-6 max-w-[630px] text-base leading-7 text-muted sm:text-[17px] sm:leading-8">
-                Paste the client’s wording first. BriefReady will compare it against confirmed facts,
-                unclear phrases, and missing decisions, then suggest the questions to ask next.
-              </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={onStartNew}
-                  className="group inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition hover:-translate-y-0.5 hover:bg-blue"
-                >
-                  Paste a request
-                  <ArrowRight
-                    size={18}
-                    weight="bold"
-                    className="transition-transform group-hover:translate-x-0.5"
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoHome}
-                  className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white/80 px-6 py-3.5 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-white"
-                >
-                  Back to home
-                </button>
-              </div>
-            </>
-          ) : isLoading ? (
-            <>
-              <h1 className="mt-5 max-w-[760px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[54px] lg:text-[60px] text-balance">
-                Reading the client’s{' '}
-                <span className="relative inline-block text-teal">
-                  words.
-                  <UnderlineScribble className="absolute -bottom-2 left-0 h-3 w-full text-[#e3b45a]" />
-                </span>
-              </h1>
-              <p className="mt-6 max-w-[650px] text-base leading-7 text-muted sm:text-[17px] sm:leading-8">
-                Comparing every phrase against confirmed facts, unclear wording, and missing
-                decisions. Nemotron can take up to a minute to think carefully — keep this page open.
-              </p>
-            </>
-          ) : hasError ? (
-            <>
-              <h1 className="mt-5 max-w-[760px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[54px] lg:text-[60px] text-balance">
-                We couldn’t finish the review.
-              </h1>
-              <p className="mt-6 max-w-[630px] text-base leading-7 text-muted sm:text-[17px] sm:leading-8">
-                Your request is still here. Try the analysis again, or edit the wording before
-                retrying.
-              </p>
-            </>
-          ) : (
-            <>
-              <h1 className="mt-5 max-w-[780px] font-display text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[54px] lg:text-[60px] text-balance">
-                Here’s what the client{' '}
-                <span className="relative inline-block text-teal">
-                  actually said.
-                  <UnderlineScribble className="absolute -bottom-2 left-0 h-3 w-full text-[#e3b45a]" />
-                </span>
-              </h1>
-              <p className="mt-6 max-w-[680px] text-base leading-7 text-muted sm:text-[17px] sm:leading-8">
-                Every confirmed and unclear point is traced back to the original wording. Missing
-                decisions stay visibly open as “To be confirmed” — never guessed.
-              </p>
-            </>
-          )}
-        </div>
-
         {hasResult && (
-          <>
-            <div className="mt-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                {
-                  label: 'Confirmed facts',
-                  count: analysis.confirmed.length,
-                  dot: 'bg-confirmed',
-                  tone: 'text-confirmed',
-                },
-                {
-                  label: 'Unclear phrases',
-                  count: analysis.unclear.length,
-                  dot: 'bg-unclear',
-                  tone: 'text-unclear',
-                },
-                {
-                  label: 'Missing decisions',
-                  count: analysis.missing.length,
-                  dot: 'bg-missing',
-                  tone: 'text-missing',
-                },
-                {
-                  label: 'Questions suggested',
-                  count: analysis.questions.length,
-                  dot: 'bg-teal',
-                  tone: 'text-teal',
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-2xl border border-line bg-white/85 px-4 py-3.5 shadow-sm"
-                >
-                  <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
-                    <span className={`h-2 w-2 rounded-full ${item.dot}`} />
-                    {item.label}
-                  </p>
-                  <p className={`mt-2 font-display text-3xl font-semibold ${item.tone}`}>
-                    {item.count}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            {saveError && (
-              <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
-                <WarningCircle size={16} className="mt-0.5 shrink-0" />
-                {saveError}
-              </p>
-            )}
-          </>
-        )}
-
-        {isEmpty && (
-          <div className="mt-10 grid gap-5 md:grid-cols-3">
+          <div className="mt-4 flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full border border-blue/20 bg-[#eaf1fb]/70 px-3 py-1.5 text-xs font-semibold text-blue">
+              Project
+              <span className="font-bold text-navy">{analysis.project_type_detected}</span>
+            </span>
             {[
-              ['01', 'Paste the exact wording', 'Keep the message in the client’s own words.'],
-              ['02', 'Compare every point', 'See confirmed facts, unclear phrases, and missing decisions.'],
-              ['03', 'Ask better questions', 'Use prioritised questions before you quote a price.'],
-            ].map(([number, title, text]) => (
-              <div key={number} className="rounded-2xl border border-line bg-white/80 p-5">
-                <span className="font-hand text-2xl text-teal">{number}</span>
-                <p className="mt-2 text-sm font-bold text-navy">{title}</p>
-                <p className="mt-1 text-xs leading-5 text-muted">{text}</p>
-              </div>
+              {
+                label: 'Confirmed',
+                count: analysis.confirmed_requirements.length,
+                dot: 'bg-confirmed',
+              },
+              { label: 'Unclear', count: analysis.unclear_items.length, dot: 'bg-unclear' },
+              {
+                label: 'Missing',
+                count: analysis.missing_decisions_and_doubts.length,
+                dot: 'bg-missing',
+              },
+              { label: 'Questions', count: analysis.client_questions.length, dot: 'bg-teal' },
+            ].map((item) => (
+              <span
+                key={item.label}
+                className="inline-flex items-center gap-2 rounded-full border border-line bg-white/85 px-3 py-1.5 text-xs font-semibold text-muted"
+              >
+                <span className={`h-2 w-2 rounded-full ${item.dot}`} />
+                {item.label}
+                <span className="font-bold text-navy">{item.count}</span>
+              </span>
             ))}
           </div>
         )}
 
-        {isLoading && (
-          <div className="mt-8 grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-            <div className="rounded-[28px] border border-line bg-white p-5 soft-shadow sm:p-7">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.15em] text-muted">
-                    Original client message
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-navy">Pasted request</p>
-                </div>
-                <span className="rounded-full bg-soft px-3 py-1 text-xs font-semibold text-muted ring-1 ring-line">
-                  Exact source
-                </span>
-              </div>
-              <blockquote className="mt-4 rounded-[20px] rounded-tl-md border border-line bg-paper/70 p-5 text-[15px] leading-7 text-ink sm:text-base">
-                {cleanedText}
-              </blockquote>
-              <p className="mt-4 flex items-start gap-2 text-xs leading-5 text-muted">
-                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-teal" />
-                Your message is sent to the BriefReady analysis API and is not saved to a database.
-              </p>
-            </div>
-
-            <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-7">
-              <div className="flex items-center gap-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal/10 text-teal">
-                  <ArrowClockwise size={24} weight="bold" className="animate-spin" />
-                </span>
-                <div>
-                  <p className="text-base font-bold text-navy">Analyzing client wording</p>
-                  <p className="mt-1 text-xs leading-5 text-muted">
-                    Separating confirmed facts, unclear terms, and missing decisions…
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-7 space-y-4 animate-pulse">
-                {[
-                  'border-confirmed/20 bg-confirmed-bg/55',
-                  'border-unclear/20 bg-unclear-bg/55',
-                  'border-missing/20 bg-missing-bg/55',
-                ].map((tone, index) => (
-                  <div key={tone} className={`rounded-2xl border p-4 ${tone}`}>
-                    <div className="h-3 w-32 rounded-full bg-ink/10" />
-                    <div className="mt-3 h-3 w-full rounded-full bg-ink/[0.07]" />
-                    <div
-                      className={`mt-2 h-3 rounded-full bg-ink/[0.07] ${
-                        index === 1 ? 'w-4/5' : index === 2 ? 'w-2/3' : 'w-11/12'
-                      }`}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+        {sessionError && (
+          <p className="mt-4 flex items-start gap-2 rounded-xl border border-unclear/20 bg-unclear-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-unclear">
+            <WarningCircle size={16} className="mt-0.5 shrink-0" />
+            {sessionError}
+          </p>
         )}
 
-        {hasError && (
-          <div className="mt-8 grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-            <div className="rounded-[28px] border border-line bg-white p-5 soft-shadow sm:p-7">
+        {saveError && (
+          <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
+            <WarningCircle size={16} className="mt-0.5 shrink-0" />
+            {saveError}
+          </p>
+        )}
+
+        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="rounded-[28px] border border-line bg-paper/70 p-4 sm:p-5">
+            <div className="px-1">
               <p className="text-xs font-bold uppercase tracking-[0.15em] text-muted">
-                Original client message
+                Original client messages
               </p>
-              <blockquote className="mt-4 rounded-[20px] rounded-tl-md border border-line bg-paper/70 p-5 text-[15px] leading-7 text-ink sm:text-base">
-                {cleanedText}
-              </blockquote>
+              <p className="mt-1 text-xs text-muted/80">
+                {safeMessages.length} message{safeMessages.length === 1 ? '' : 's'} · timestamped
+              </p>
             </div>
 
-            <div className="rounded-[28px] border border-missing/20 bg-white p-6 soft-shadow sm:p-7">
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-missing-bg text-missing">
-                <WarningCircle size={22} weight="duotone" />
-              </span>
-              <h2 className="mt-4 font-display text-[28px] font-semibold leading-tight text-navy">
-                Analysis could not complete.
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-muted">{error}</p>
-              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-4 space-y-3">
+              {safeMessages.map((message, index) => {
+                const maxLength = Math.max(
+                  1,
+                  MAX_TOTAL_CHARS - (combinedText.length - message.text.length),
+                )
+                return (
+                  <MessageBox
+                    key={message.id}
+                    message={message}
+                    index={index}
+                    activeQuote={activeQuote}
+                    maxLength={maxLength}
+                    onSave={onEditMessage}
+                  />
+                )
+              })}
+            </div>
+
+            <div className="mt-4">
+              {showAddMessage ? (
+                <form
+                  onSubmit={handleAddMessageSubmit}
+                  className="rounded-2xl border border-dashed border-teal/35 bg-[#f4fafb] p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="new-client-message"
+                      className="text-xs font-bold uppercase tracking-[0.13em] text-teal"
+                    >
+                      New client message
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMessage(false)
+                        setNewMessage('')
+                        setAddError('')
+                      }}
+                      aria-label="Cancel adding message"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-white hover:text-navy"
+                    >
+                      <X size={16} weight="bold" />
+                    </button>
+                  </div>
+
+                  <textarea
+                    id="new-client-message"
+                    value={newMessage}
+                    maxLength={remainingForNewMessage}
+                    disabled={remainingForNewMessage === 0}
+                    onChange={(event) => {
+                      setNewMessage(event.target.value)
+                      if (addError) setAddError('')
+                    }}
+                    rows={4}
+                    placeholder="Paste a follow-up client message or clarification…"
+                    className="mt-3 w-full resize-y rounded-xl border border-line bg-white p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:ring-2 focus:ring-teal/15 disabled:cursor-not-allowed disabled:bg-soft"
+                  />
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-muted">
+                      {remainingForNewMessage > 0
+                        ? `${remainingForNewMessage.toLocaleString()} characters left`
+                        : 'Message limit reached'}
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={remainingForNewMessage === 0}
+                      className="inline-flex items-center justify-center gap-2 rounded-full bg-navy px-4 py-2.5 text-xs font-bold text-white transition hover:bg-blue disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Plus size={14} weight="bold" />
+                      Add message
+                    </button>
+                  </div>
+
+                  {addError && (
+                    <p className="mt-2 text-xs font-semibold text-missing">{addError}</p>
+                  )}
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddMessage(true)
+                    setAddError('')
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line bg-white/60 px-4 py-3.5 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-white"
+                >
+                  <Plus size={16} weight="bold" />
+                  Add another client message
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div>
+            {isLoading && (
+              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-7">
+                <div className="flex items-center gap-3.5">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal/10 text-teal">
+                    <ArrowClockwise size={24} weight="bold" className="animate-spin" />
+                  </span>
+                  <div>
+                    <p className="text-base font-bold text-navy">Reviewing client messages</p>
+                    <p className="mt-1 text-xs leading-5 text-muted">
+                      Separating confirmed facts, unclear terms, and missing decisions…
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-7 space-y-4 animate-pulse">
+                  {[
+                    'border-confirmed/20 bg-confirmed-bg/55',
+                    'border-unclear/20 bg-unclear-bg/55',
+                    'border-missing/20 bg-missing-bg/55',
+                  ].map((tone, index) => (
+                    <div key={tone} className={`rounded-2xl border p-4 ${tone}`}>
+                      <div className="h-3 w-32 rounded-full bg-ink/10" />
+                      <div className="mt-3 h-3 w-full rounded-full bg-ink/[0.07]" />
+                      <div
+                        className={`mt-2 h-3 rounded-full bg-ink/[0.07] ${
+                          index === 1 ? 'w-4/5' : index === 2 ? 'w-2/3' : 'w-11/12'
+                        }`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {hasError && (
+              <div className="rounded-[28px] border border-missing/20 bg-white p-6 soft-shadow sm:p-7">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-missing-bg text-missing">
+                  <WarningCircle size={22} weight="duotone" />
+                </span>
+                <h2 className="mt-4 font-display text-[28px] font-semibold leading-tight text-navy">
+                  Analysis could not complete.
+                </h2>
+                <p className="mt-3 text-sm leading-6 text-muted">{error}</p>
                 <button
                   type="button"
                   onClick={() => setRetryNonce((value) => value + 1)}
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-navy px-5 py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                  className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-navy px-5 py-3 text-sm font-bold text-white transition hover:bg-blue"
                 >
                   <ArrowClockwise size={17} weight="bold" />
                   Try again
                 </button>
-                <button
-                  type="button"
-                  onClick={onEditRequest}
-                  className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white px-5 py-3 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
-                >
-                  Edit request
-                </button>
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {hasResult && (
-          <>
-            <div className="mt-8 overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg">
-              <div className="flex flex-col gap-3 border-b border-line bg-soft/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-confirmed status-pulse" />
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">
-                    Client wording vs analysis
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-confirmed ring-1 ring-confirmed/20">
-                    <ShieldCheck size={14} weight="fill" />
-                    Quotes verified
-                  </span>
-                  <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy ring-1 ring-line">
-                    Exact wording kept
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid lg:grid-cols-[0.9fr_1.1fr]">
-                <div className="border-b border-line bg-paper/70 p-5 sm:p-7 lg:border-b-0 lg:border-r">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-[0.15em] text-muted">
-                        Original client message
-                      </p>
-                      <p className="mt-1 text-sm font-semibold text-navy">
-                        {cleanedText.length.toLocaleString()} characters
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy ring-1 ring-line">
-                      Source text
+            {hasResult && (
+              <div className="overflow-hidden rounded-[28px] border border-line bg-white soft-shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-soft/70 px-5 py-3.5 sm:px-6">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-confirmed status-pulse" />
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">
+                      Client wording vs analysis
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-confirmed ring-1 ring-confirmed/20">
+                      <ShieldCheck size={13} weight="fill" />
+                      Quotes verified
+                    </span>
+                    <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-navy ring-1 ring-line">
+                      Exact wording kept
                     </span>
                   </div>
-
-                  <blockquote className="mt-4 rounded-[20px] rounded-tl-md border border-line bg-white p-5 text-[15px] leading-7 text-ink soft-shadow sm:text-base">
-                    <MessageWithHighlight text={cleanedText} quote={activeQuote} />
-                  </blockquote>
-
-                  {analysis.unclear.length > 0 && (
-                    <div className="mt-4">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.13em] text-muted">
-                        Flagged wording
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {analysis.unclear.map((item) => (
-                          <button
-                            key={`${item.label}-${item.quote}`}
-                            type="button"
-                            onClick={() => toggleQuote(item.quote)}
-                            aria-pressed={activeQuote === item.quote}
-                            className={`rounded-full px-3 py-1.5 text-xs font-semibold text-unclear transition hover:-translate-y-0.5 ${
-                              activeQuote === item.quote
-                                ? 'bg-unclear/15 ring-1 ring-unclear/40'
-                                : 'bg-unclear-bg'
-                            }`}
-                          >
-                            “{item.quote}” → {item.why}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <p className="mt-5 flex items-start gap-2 text-xs leading-5 text-muted">
-                    <span className="mt-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-teal" />
-                    Click any Confirmed or Unclear item to highlight its exact words in the
-                    client’s message.
-                  </p>
                 </div>
 
-                <div className="p-5 sm:p-7">
+                <div className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap gap-1.5 rounded-xl bg-soft p-1.5">
                       {tabs.map((tab) => (
@@ -596,19 +788,19 @@ export default function ReviewPage({
                     </button>
                   </div>
 
-                  <div key={`${cleanedText.slice(0, 24)}-${activeTab}`} className="tab-panel-enter mt-5">
+                  <div key={`${combinedText.slice(0, 24)}-${activeTab}`} className="tab-panel-enter mt-5">
                     {activeTab === 'review' && (
                       <div className="space-y-3">
                         <div className="rounded-2xl border border-confirmed/20 bg-confirmed-bg/60 p-4">
                           <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-confirmed">
                             <span className="h-2 w-2 rounded-full bg-confirmed" />
-                            Confirmed · {analysis.confirmed.length}
+                            Confirmed · {analysis.confirmed_requirements.length}
                           </p>
-                          {analysis.confirmed.length > 0 ? (
+                          {analysis.confirmed_requirements.length > 0 ? (
                             <div className="space-y-2">
-                              {analysis.confirmed.map((item) => (
+                              {analysis.confirmed_requirements.map((item) => (
                                 <button
-                                  key={`${item.label}-${item.quote}`}
+                                  key={`${item.category}-${item.requirement}-${item.quote}`}
                                   type="button"
                                   onClick={() => toggleQuote(item.quote)}
                                   className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
@@ -617,8 +809,17 @@ export default function ReviewPage({
                                       : 'border-transparent bg-white/75 hover:border-confirmed/35'
                                   }`}
                                 >
-                                  <span className="font-semibold text-navy">{item.label}:</span>{' '}
-                                  <span className="text-muted">“{item.quote}”</span>
+                                  <span className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded-full bg-confirmed/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-confirmed">
+                                      {item.category}
+                                    </span>
+                                    <span className="font-semibold text-navy">
+                                      {item.requirement}
+                                    </span>
+                                  </span>
+                                  <span className="mt-1 block text-xs leading-5 text-muted">
+                                    “{item.quote}”
+                                  </span>
                                 </button>
                               ))}
                             </div>
@@ -632,26 +833,31 @@ export default function ReviewPage({
                         <div className="rounded-2xl border border-unclear/20 bg-unclear-bg/65 p-4">
                           <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-unclear">
                             <span className="h-2 w-2 rounded-full bg-unclear" />
-                            Unclear · {analysis.unclear.length}
+                            Unclear · {analysis.unclear_items.length}
                           </p>
-                          {analysis.unclear.length > 0 ? (
+                          {analysis.unclear_items.length > 0 ? (
                             <div className="space-y-2">
-                              {analysis.unclear.map((item) => (
+                              {analysis.unclear_items.map((item) => (
                                 <button
-                                  key={`${item.label}-${item.quote}`}
+                                  key={`${item.vague_phrase}-${item.why_unclear}`}
                                   type="button"
-                                  onClick={() => toggleQuote(item.quote)}
+                                  onClick={() => toggleQuote(item.vague_phrase)}
                                   className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
-                                    activeQuote === item.quote
+                                    activeQuote === item.vague_phrase
                                       ? 'border-unclear bg-white shadow-sm'
                                       : 'border-transparent bg-white/75 hover:border-unclear/35'
                                   }`}
                                 >
-                                  <p>
-                                    <span className="font-semibold text-navy">{item.label}:</span>{' '}
-                                    <span className="text-muted">“{item.quote}”</span>
+                                  <p className="font-semibold text-navy">
+                                    “{item.vague_phrase}”
                                   </p>
-                                  <p className="mt-1 text-xs leading-5 text-unclear">{item.why}</p>
+                                  <p className="mt-1 text-xs leading-5 text-unclear">
+                                    {item.why_unclear}
+                                  </p>
+                                  <p className="mt-1 text-[11px] leading-5 text-muted">
+                                    <span className="font-semibold text-missing">Risk:</span>{' '}
+                                    {item.project_specific_risk}
+                                  </p>
                                 </button>
                               ))}
                             </div>
@@ -665,17 +871,26 @@ export default function ReviewPage({
                         <div className="rounded-2xl border border-missing/20 bg-missing-bg/65 p-4">
                           <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-missing">
                             <span className="h-2 w-2 rounded-full bg-missing" />
-                            Missing · {analysis.missing.length}
+                            Missing · {analysis.missing_decisions_and_doubts.length}
                           </p>
-                          {analysis.missing.length > 0 ? (
-                            <ul className="space-y-1.5">
-                              {analysis.missing.map((item) => (
+                          {analysis.missing_decisions_and_doubts.length > 0 ? (
+                            <ul className="space-y-2">
+                              {analysis.missing_decisions_and_doubts.map((item) => (
                                 <li
-                                  key={item}
-                                  className="flex items-start gap-2 text-sm leading-6 text-ink/85"
+                                  key={`${item.category}-${item.topic}`}
+                                  className="rounded-xl bg-white/50 px-3 py-2.5"
                                 >
-                                  <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-missing/70" />
-                                  {item}
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded-full bg-missing/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-missing">
+                                      {item.category}
+                                    </span>
+                                    <span className="text-sm font-semibold text-navy">
+                                      {item.topic}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-xs leading-5 text-ink/75">
+                                    {item.why_it_matters}
+                                  </p>
                                 </li>
                               ))}
                             </ul>
@@ -690,7 +905,7 @@ export default function ReviewPage({
 
                     {activeTab === 'brief' && (
                       <div className="space-y-2.5">
-                        {analysis.brief.map((row) => (
+                        {getDraftBriefRows(analysis.draft_brief).map((row) => (
                           <div
                             key={row.label}
                             className="rounded-xl border border-line bg-paper/60 px-4 py-3"
@@ -712,12 +927,6 @@ export default function ReviewPage({
                                 </span>
                               )}
                             </p>
-                            {!row.pending && row.quote && (
-                              <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-muted">
-                                <Quotes size={14} className="mt-0.5 shrink-0 text-teal" />
-                                Source: “{row.quote}”
-                              </p>
-                            )}
                           </div>
                         ))}
                       </div>
@@ -725,56 +934,80 @@ export default function ReviewPage({
 
                     {activeTab === 'checklist' && (
                       <ul className="space-y-2.5">
-                        {analysis.checklist.map((item) => (
-                          <li
-                            key={item.text}
-                            className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3 text-sm leading-6 text-ink"
-                          >
-                            <span
-                              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                item.pending
-                                  ? 'border-dashed border-unclear/60 bg-unclear-bg text-unclear'
-                                  : 'border-confirmed bg-confirmed-bg text-confirmed'
-                              }`}
+                        {analysis.deliverables_checklist.map((item) => {
+                          const pending = item.status !== 'Confirmed'
+                          return (
+                            <li
+                              key={item.item}
+                              className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3 text-sm leading-6 text-ink"
                             >
-                              {item.pending ? '?' : <Check size={12} weight="bold" />}
-                            </span>
-                            <span>
-                              {item.text}
-                              {item.pending && (
-                                <span className="ml-2 whitespace-nowrap text-[11px] font-semibold text-unclear">
-                                  [To be confirmed]
-                                </span>
-                              )}
-                            </span>
-                          </li>
-                        ))}
+                              <span
+                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                  pending
+                                    ? 'border-dashed border-unclear/60 bg-unclear-bg text-unclear'
+                                    : 'border-confirmed bg-confirmed-bg text-confirmed'
+                                }`}
+                              >
+                                {pending ? '?' : <Check size={12} weight="bold" />}
+                              </span>
+                              <span>
+                                {item.item}
+                                {pending && (
+                                  <span className="ml-2 whitespace-nowrap text-[11px] font-semibold text-unclear">
+                                    [To be confirmed]
+                                  </span>
+                                )}
+                              </span>
+                            </li>
+                          )
+                        })}
                       </ul>
                     )}
 
                     {activeTab === 'questions' && (
                       <div className="space-y-2.5">
-                        {analysis.questions.length > 0 ? (
-                          analysis.questions.map((question, index) => (
-                            <div
-                              key={question.text}
-                              className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3"
-                            >
-                              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-bold text-white">
-                                {index + 1}
-                              </span>
-                              <div>
-                                <span
-                                  className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority]}`}
-                                >
-                                  {question.priority}
+                        {analysis.client_questions.length > 0 ? (
+                          analysis.client_questions.map((question, index) => {
+                            const copyTarget = `question-${index}`
+                            return (
+                              <div
+                                key={question.question}
+                                className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3"
+                              >
+                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-bold text-white">
+                                  {index + 1}
                                 </span>
-                                <p className="mt-1.5 text-sm leading-6 text-ink">
-                                  {question.text}
-                                </p>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span
+                                      className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority]}`}
+                                    >
+                                      {question.priority}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1.5 text-sm leading-6 text-ink">
+                                    {question.question}
+                                  </p>
+                                  <p className="mt-1 text-[11px] leading-5 text-muted">
+                                    Resolves: {question.resolves}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => copyToClipboard(copyTarget, question.question)}
+                                  aria-label={`Copy question ${index + 1}`}
+                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-bold text-navy transition hover:border-teal hover:text-teal"
+                                >
+                                  {copiedTarget === copyTarget ? (
+                                    <Check size={13} weight="bold" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                  {copiedTarget === copyTarget ? 'Copied' : 'Copy'}
+                                </button>
                               </div>
-                            </div>
-                          ))
+                            )
+                          })
                         ) : (
                           <p className="rounded-xl border border-line bg-paper/60 p-4 text-sm leading-6 text-muted">
                             No follow-up questions were generated for this message.
@@ -785,87 +1018,9 @@ export default function ReviewPage({
                   </div>
                 </div>
               </div>
-            </div>
-
-            {analysis.questions.length > 0 && (
-              <div className="mt-8 rounded-[28px] border border-line bg-white p-6 soft-shadow sm:p-8">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-teal">
-                      <Sparkle size={13} weight="fill" />
-                      Suggested client questions
-                    </p>
-                    <h2 className="mt-3 font-display text-[32px] font-semibold leading-[1.08] tracking-[-0.025em] text-navy sm:text-[40px]">
-                      Ask these before you quote.
-                    </h2>
-                    <p className="mt-3 max-w-2xl text-sm leading-6 text-muted">
-                      Ranked by what blocks progress first. Copy them into WhatsApp, Slack, or email
-                      and replace any guesswork with the client’s answer.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyToClipboard('questions', buildQuestionsCopyText(analysis))
-                    }
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-white px-5 py-3 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
-                  >
-                    {copiedTarget === 'questions' ? (
-                      <Check size={16} weight="bold" />
-                    ) : (
-                      <Copy size={16} />
-                    )}
-                    {copiedTarget === 'questions' ? 'Questions copied' : 'Copy all questions'}
-                  </button>
-                </div>
-
-                <div className="mt-7 grid gap-3 md:grid-cols-2">
-                  {analysis.questions.map((question, index) => (
-                    <div
-                      key={question.text}
-                      className="flex items-start gap-3 rounded-2xl border border-line bg-paper/60 p-4"
-                    >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy text-xs font-bold text-white">
-                        {index + 1}
-                      </span>
-                      <div>
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority]}`}
-                        >
-                          {question.priority}
-                        </span>
-                        <p className="mt-1.5 text-sm leading-6 text-ink">{question.text}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
             )}
-
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <button
-                type="button"
-                onClick={onEditRequest}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white px-5 py-3 text-sm font-bold text-navy transition hover:border-teal/50 hover:bg-soft"
-              >
-                <ArrowLeft size={16} weight="bold" />
-                Edit request
-              </button>
-              <button
-                type="button"
-                onClick={onStartNew}
-                className="group inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
-              >
-                Start another request
-                <ArrowRight
-                  size={17}
-                  weight="bold"
-                  className="transition-transform group-hover:translate-x-0.5"
-                />
-              </button>
-            </div>
-          </>
-        )}
+          </div>
+        </div>
       </div>
     </section>
   )

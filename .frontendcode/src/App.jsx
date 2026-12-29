@@ -38,10 +38,18 @@ import AuthDialog from './components/AuthDialog'
 import ReviewPage from './components/ReviewPage'
 import StartPage from './components/StartPage'
 import UserMenu from './components/UserMenu'
-import { clearUser, loadUser, saveUser } from './auth'
+import { clearUser, loadUser, refreshCurrentUser, signOutAccount } from './auth'
+import {
+  createReviewSessionId,
+  deleteReviewSession,
+  loadReviewSession,
+  saveReviewSession,
+} from './api'
 
 const COFFEE_URL = 'https://buymeacoffee.com/pranav_vasankar'
-const REQUEST_TEXT_KEY = 'briefready_request_text'
+const REVIEW_SESSION_KEY = 'briefready_review_session_id'
+const LEGACY_REVIEW_MESSAGES_KEY = 'briefready_review_messages'
+const LEGACY_REQUEST_TEXT_KEY = 'briefready_request_text'
 
 // Map clean URL paths to the three client-side views.
 function getRoute(pathname = window.location.pathname) {
@@ -51,26 +59,57 @@ function getRoute(pathname = window.location.pathname) {
   return 'home'
 }
 
-// Keep the active request in session storage so /review survives a page refresh
-// without storing client content permanently or in a database.
-function readStoredRequestText() {
+// Each client wording becomes a timestamped message so the review page can show
+// when a clarification arrived and let the user edit any message later.
+function createMessage(text) {
+  return {
+    id:
+      globalThis.crypto?.randomUUID?.() ??
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    text: text.trim(),
+    createdAt: new Date().toISOString(),
+  }
+}
+
+function sanitizeStoredMessages(value) {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((message) => message && typeof message.text === 'string' && message.text.trim())
+    .map((message) => ({
+      id:
+        typeof message.id === 'string' && message.id
+          ? message.id
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      text: message.text.trim(),
+      createdAt:
+        typeof message.createdAt === 'string' &&
+        !Number.isNaN(Date.parse(message.createdAt))
+          ? message.createdAt
+          : new Date().toISOString(),
+    }))
+}
+
+// Only the opaque session id lives in sessionStorage. Temporary client wording
+// is hydrated from and persisted to Redis with a server-side TTL.
+function readReviewSessionId() {
   try {
-    return window.sessionStorage.getItem(REQUEST_TEXT_KEY) || ''
+    return window.sessionStorage.getItem(REVIEW_SESSION_KEY) || ''
   } catch {
     return ''
   }
 }
 
-function storeRequestText(text) {
+function storeReviewSessionId(sessionId) {
   try {
-    if (text) {
-      window.sessionStorage.setItem(REQUEST_TEXT_KEY, text)
-    } else {
-      window.sessionStorage.removeItem(REQUEST_TEXT_KEY)
-    }
+    if (sessionId) window.sessionStorage.setItem(REVIEW_SESSION_KEY, sessionId)
+    else window.sessionStorage.removeItem(REVIEW_SESSION_KEY)
   } catch {
     // Session storage can be unavailable in private or restricted browser modes.
   }
+}
+
+function removeReviewSessionId() {
+  storeReviewSessionId('')
 }
 
 const navLinks = [
@@ -139,9 +178,14 @@ function App() {
   const [scrolled, setScrolled] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [route, setRoute] = useState(() => getRoute())
-  const [requestText, setRequestText] = useState(() => readStoredRequestText())
+  const [messages, setMessages] = useState([])
+  const [sessionReady, setSessionReady] = useState(false)
+  const [sessionError, setSessionError] = useState('')
   const [user, setUser] = useState(() => loadUser())
   const [authMode, setAuthMode] = useState(null)
+  const sessionIdRef = useRef(readReviewSessionId())
+  const syncQueueRef = useRef(Promise.resolve())
+  const hasLocalActivityRef = useRef(false)
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16)
@@ -153,12 +197,103 @@ function App() {
   useEffect(() => {
     function onPopState() {
       setRoute(getRoute())
-      setRequestText(readStoredRequestText())
       setMenuOpen(false)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useEffect(() => {
+    let active = true
+    refreshCurrentUser()
+      .then((currentUser) => {
+        if (active) setUser(currentUser)
+      })
+      .catch(() => {
+        // Keep the cached profile if the backend is temporarily unreachable.
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    async function hydrateReviewSession() {
+      let sessionId = readReviewSessionId()
+      let initialMessages = []
+      let legacyMessages = []
+      let legacyRequestText = ''
+
+      try {
+        const legacy = window.sessionStorage.getItem(LEGACY_REVIEW_MESSAGES_KEY)
+        if (legacy) legacyMessages = sanitizeStoredMessages(JSON.parse(legacy))
+        legacyRequestText = window.sessionStorage.getItem(LEGACY_REQUEST_TEXT_KEY)?.trim() || ''
+      } catch {
+        legacyMessages = []
+        legacyRequestText = ''
+      }
+
+      try {
+        if (legacyMessages.length || legacyRequestText) {
+          initialMessages = legacyMessages.length
+            ? legacyMessages
+            : [createMessage(legacyRequestText)]
+          sessionId = sessionId || createReviewSessionId()
+          await saveReviewSession(sessionId, initialMessages)
+          storeReviewSessionId(sessionId)
+          window.sessionStorage.removeItem(LEGACY_REVIEW_MESSAGES_KEY)
+          window.sessionStorage.removeItem(LEGACY_REQUEST_TEXT_KEY)
+        } else if (sessionId) {
+          const loaded = await loadReviewSession(sessionId)
+          if (loaded === null) {
+            removeReviewSessionId()
+            sessionId = ''
+          } else {
+            initialMessages = loaded
+          }
+        }
+      } catch (error) {
+        if (!active) return
+        setSessionError(
+          error?.message || 'Temporary storage is unavailable. Your messages may not persist.',
+        )
+        if (!sessionId && initialMessages.length) {
+          sessionId = createReviewSessionId()
+          storeReviewSessionId(sessionId)
+        }
+      }
+
+      if (!active) return
+      if (!hasLocalActivityRef.current) {
+        sessionIdRef.current = sessionId
+        setMessages(initialMessages)
+      }
+      setSessionReady(true)
+    }
+
+    hydrateReviewSession()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!sessionReady) return
+    const sessionId = sessionIdRef.current
+    if (!sessionId) return
+    const snapshot = messages
+    syncQueueRef.current = syncQueueRef.current
+      .catch(() => {})
+      .then(() => saveReviewSession(sessionId, snapshot))
+      .then(() => setSessionError(''))
+      .catch((error) => {
+        setSessionError(
+          error?.message || 'Temporary storage is unavailable. Your messages may not persist.',
+        )
+      })
+  }, [messages, sessionReady])
 
   useEffect(() => {
     if (route !== 'home') window.scrollTo({ top: 0, behavior: 'auto' })
@@ -181,17 +316,53 @@ function App() {
     })
   }
 
-  // A submitted request becomes the single source shown on the review page.
+  // A submitted request starts a fresh, timestamped message timeline in Redis.
   function handleReviewRequest(text) {
-    const cleanedText = text.trim()
-    setRequestText(cleanedText)
-    storeRequestText(cleanedText)
+    const previousSessionId = sessionIdRef.current
+    const sessionId = createReviewSessionId()
+    hasLocalActivityRef.current = true
+    sessionIdRef.current = sessionId
+    storeReviewSessionId(sessionId)
+    setSessionError('')
+    setMessages([createMessage(text)])
+    setSessionReady(true)
+    if (previousSessionId && previousSessionId !== sessionId) {
+      syncQueueRef.current = syncQueueRef.current
+        .catch(() => {})
+        .then(() => deleteReviewSession(previousSessionId))
+        .catch(() => {})
+    }
     goTo('/review')
   }
 
+  function handleAddMessage(text) {
+    hasLocalActivityRef.current = true
+    setMessages((current) => [...current, createMessage(text)])
+  }
+
+  function handleUpdateMessage(id, text) {
+    hasLocalActivityRef.current = true
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === id ? { ...message, text: text.trim() } : message,
+      ),
+    )
+  }
+
   function handleStartNew() {
-    setRequestText('')
-    storeRequestText('')
+    const previousSessionId = sessionIdRef.current
+    hasLocalActivityRef.current = true
+    sessionIdRef.current = ''
+    removeReviewSessionId()
+    setMessages([])
+    setSessionError('')
+    setSessionReady(true)
+    if (previousSessionId) {
+      syncQueueRef.current = syncQueueRef.current
+        .catch(() => {})
+        .then(() => deleteReviewSession(previousSessionId))
+        .catch(() => {})
+    }
     goTo('/start')
   }
 
@@ -211,12 +382,12 @@ function App() {
   }
 
   function handleAuthenticated(account) {
-    saveUser(account)
     setUser(account)
     setAuthMode(null)
   }
 
   function handleSignOut() {
+    signOutAccount()
     clearUser()
     setUser(null)
   }
@@ -243,14 +414,14 @@ function App() {
         >
           <a
             href="/"
-            className="group flex items-center gap-3"
+            className="group flex items-center gap-2.5"
             onClick={(event) => {
               event.preventDefault()
               goTo('/')
             }}
           >
-            <LogoMark className="h-10 w-10 transition-transform duration-300 group-hover:-rotate-3" />
-            <span className="font-display text-[25px] font-semibold tracking-[-0.02em] text-navy">
+            <LogoMark className="h-8 w-auto shrink-0 transition-transform duration-300 group-hover:-rotate-2 sm:h-9" />
+            <span className="font-display text-[23px] font-semibold tracking-[-0.02em] text-navy sm:text-[25px]">
               BriefReady
             </span>
           </a>
@@ -315,19 +486,21 @@ function App() {
         {route === 'start' ? (
           <StartPage
             user={user}
-            initialText={requestText}
+            initialText={messages.map((message) => message.text).join('\n\n')}
             onOpenAuth={openAuth}
             onGoHome={() => goTo('/')}
             onReviewRequest={handleReviewRequest}
           />
         ) : route === 'review' ? (
           <ReviewPage
-            requestText={requestText}
+            messages={messages}
+            sessionReady={sessionReady}
+            sessionError={sessionError}
             user={user}
             onOpenAuth={openAuth}
-            onEditRequest={() => goTo('/start')}
+            onAddMessage={handleAddMessage}
+            onEditMessage={handleUpdateMessage}
             onStartNew={handleStartNew}
-            onGoHome={() => goTo('/')}
           />
         ) : (
           <>
@@ -395,7 +568,7 @@ function App() {
 
               <Reveal delay={290}>
                 <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
-                  {['No login required', 'No permanent storage', 'Exact quote verification'].map(
+                  {['Guest mode available', '24-hour temporary sessions', 'Exact quote verification'].map(
                     (item) => (
                       <span
                         key={item}
@@ -994,8 +1167,8 @@ function App() {
                 },
                 {
                   icon: LockKey,
-                  title: 'No permanent storage',
-                  text: 'Client requests are processed in memory. No login, no database lock-in, no silent data collection.',
+                  title: 'You control what persists',
+                  text: 'Guest reviews expire automatically. Only signed-in drafts and saved results are written to your account.',
                 },
               ].map((card, index) => {
                 const Icon = card.icon
@@ -1134,7 +1307,7 @@ function App() {
                   goTo('/')
                 }}
               >
-                <LogoMark className="h-10 w-10" />
+                <LogoMark className="h-10 w-auto shrink-0" onDark />
                 <span className="font-display text-[25px] font-semibold tracking-[-0.02em] text-white">
                   BriefReady
                 </span>

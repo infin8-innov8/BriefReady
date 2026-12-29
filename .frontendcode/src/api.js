@@ -1,56 +1,51 @@
-// In development the Django API runs on port 8000. In production VITE_API_URL
-// should point at the deployed backend; otherwise requests stay same-origin.
-const API_BASE_URL = (
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
-).replace(/\/+$/, '')
+import { ApiError, apiFetch } from './apiClient'
 
 // Cache in-flight/completed analyses per exact request text. This prevents a
 // duplicate paid model call when React 18 StrictMode mounts effects twice.
 const analysisCache = new Map()
+const ANALYSIS_TIMEOUT_MS = 300000
+const POLL_INTERVAL_MS = 1500
+
+function sleep(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
 
 async function requestAnalysis(text) {
-  // The NVIDIA model can take around a minute with thinking enabled, so allow a
-  // generous client-side timeout and surface friendly, actionable errors.
-  const controller = new AbortController()
-  const timeoutId = window.setTimeout(() => controller.abort(), 180000)
-
+  const startedAt = Date.now()
+  let submitted
   try {
-    const response = await fetch(`${API_BASE_URL}/api/analyze/`, {
+    submitted = await apiFetch('/api/analyze/', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: controller.signal,
+      body: { text },
     })
-
-    let payload = null
-    try {
-      payload = await response.json()
-    } catch {
-      payload = null
-    }
-
-    if (!response.ok) {
-      throw new Error(
-        payload?.error || 'The analysis service could not complete this request. Please try again.',
-      )
-    }
-    if (!payload?.analysis) {
-      throw new Error('The analysis service returned an unexpected response.')
-    }
-    return payload.analysis
   } catch (error) {
-    if (error.name === 'AbortError') {
-      throw new Error('The analysis is taking longer than expected. Please try again.')
+    if (error instanceof ApiError) throw error
+    throw new ApiError('The analysis service could not complete this request. Please try again.')
+  }
+
+  if (!submitted?.task_id) {
+    throw new ApiError('The analysis queue returned an unexpected response.')
+  }
+
+  while (Date.now() - startedAt < ANALYSIS_TIMEOUT_MS) {
+    await sleep(POLL_INTERVAL_MS)
+    let status
+    try {
+      status = await apiFetch(`/api/analyze/${encodeURIComponent(submitted.task_id)}/`)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 502) throw error
+      if (error instanceof ApiError && error.status === 503) throw error
+      throw error
     }
-    if (error instanceof TypeError) {
-      throw new Error(
-        'Could not reach the analysis service. Make sure the backend is running and try again.',
+
+    if (status?.status === 'completed' && status.analysis) return status.analysis
+    if (status?.status === 'failed') {
+      throw new ApiError(
+        status.error || 'The analysis service could not complete this request. Please try again.',
       )
     }
-    throw error
-  } finally {
-    window.clearTimeout(timeoutId)
   }
+  throw new ApiError('The analysis is taking longer than expected. Please try again.')
 }
 
 export function analyzeClientRequest(text) {
@@ -69,4 +64,77 @@ export function analyzeClientRequest(text) {
   }
 
   return analysisCache.get(cleanedText)
+}
+
+// ---------------------------------------------------------------------------
+// Temporary review sessions (Redis, TTL-based)
+// ---------------------------------------------------------------------------
+
+export function createReviewSessionId() {
+  return (
+    globalThis.crypto?.randomUUID?.() ||
+    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+      const random = (Math.random() * 16) | 0
+      const value = char === 'x' ? random : (random & 0x3) | 0x8
+      return value.toString(16)
+    })
+  )
+}
+
+export async function saveReviewSession(sessionId, messages) {
+  return apiFetch(`/api/review-sessions/${encodeURIComponent(sessionId)}/`, {
+    method: 'PUT',
+    body: { messages },
+  })
+}
+
+export async function loadReviewSession(sessionId) {
+  try {
+    const payload = await apiFetch(`/api/review-sessions/${encodeURIComponent(sessionId)}/`)
+    return Array.isArray(payload?.messages) ? payload.messages : []
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
+export async function deleteReviewSession(sessionId) {
+  try {
+    await apiFetch(`/api/review-sessions/${encodeURIComponent(sessionId)}/`, {
+      method: 'DELETE',
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return
+    throw error
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Permanent saved content (PostgreSQL, scoped to the signed-in account)
+// ---------------------------------------------------------------------------
+
+export async function saveRequestToAccount(text) {
+  const payload = await apiFetch('/api/saved-requests/', {
+    method: 'POST',
+    body: { text },
+  })
+  return payload.result
+}
+
+export async function listSavedRequests() {
+  const payload = await apiFetch('/api/saved-requests/')
+  return Array.isArray(payload?.results) ? payload.results : []
+}
+
+export async function saveAnalysisToAccount({ text, messages, analysis }) {
+  const payload = await apiFetch('/api/saved-analyses/', {
+    method: 'POST',
+    body: { text, messages, analysis },
+  })
+  return payload.result
+}
+
+export async function listSavedAnalyses() {
+  const payload = await apiFetch('/api/saved-analyses/')
+  return Array.isArray(payload?.results) ? payload.results : []
 }

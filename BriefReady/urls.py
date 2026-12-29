@@ -1,26 +1,22 @@
-"""
-URL configuration for BriefReady project.
+"""URL configuration for the BriefReady project."""
 
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/5.2/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
-"""
 from django.contrib import admin
 from django.urls import path
 
-from .views import analyze_request, health_check
+from . import views
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    path('api/health/', health_check, name='health_check'),
-    path('api/analyze/', analyze_request, name='analyze_request'),
+    path('api/health/', views.health_check, name='health_check'),
+    path('api/auth/register/', views.register, name='register'),
+    path('api/auth/login/', views.login, name='login'),
+    path('api/auth/me/', views.me, name='me'),
+    path('api/auth/verify-otp/', views.verify_email_otp, name='verify_email_otp'),
+    path('api/auth/resend-otp/', views.resend_otp, name='resend_otp'),
+    path('api/auth/logout/', views.logout, name='logout'),
+    path('api/saved-requests/', views.saved_requests, name='saved_requests'),
+    path('api/saved-analyses/', views.saved_analyses, name='saved_analyses'),
+    path('api/review-sessions/<uuid:session_id>/', views.review_session, name='review_session'),
+    path('api/analyze/', views.analyze_request, name='analyze_request'),
+    path('api/analyze/<str:task_id>/', views.analyze_status, name='analyze_status'),
 ]

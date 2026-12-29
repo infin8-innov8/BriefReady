@@ -1,57 +1,118 @@
-const USER_KEY = 'briefready_user'
-const ACCOUNT_KEY = 'briefready_account'
+import { apiFetch, clearAuthToken, getAuthToken, setAuthToken } from './apiClient'
 
-function readValue(key) {
+const USER_KEY = 'briefready_user'
+const LEGACY_ACCOUNT_KEY = 'briefready_account'
+
+function readUser() {
   try {
-    const value = window.localStorage.getItem(key)
+    const value = window.localStorage.getItem(USER_KEY)
     return value ? JSON.parse(value) : null
   } catch {
     return null
   }
 }
 
-function writeValue(key, value) {
+function writeUser(user) {
   try {
-    window.localStorage.setItem(key, JSON.stringify(value))
+    if (user) window.localStorage.setItem(USER_KEY, JSON.stringify(user))
+    else window.localStorage.removeItem(USER_KEY)
   } catch {
-    return false
+    // The cached profile is a convenience; the bearer token remains the source of truth.
   }
-  return true
 }
 
-function removeValue(key) {
+function removeLegacyAccount() {
   try {
-    window.localStorage.removeItem(key)
+    window.localStorage.removeItem(LEGACY_ACCOUNT_KEY)
   } catch {
-    return
+    // Ignore unavailable storage.
   }
+}
+
+function persistSession({ token, user }) {
+  setAuthToken(token)
+  writeUser(user)
+  removeLegacyAccount()
+  return user
 }
 
 export function loadUser() {
-  const user = readValue(USER_KEY)
+  if (!getAuthToken()) {
+    writeUser(null)
+    removeLegacyAccount()
+    return null
+  }
+  const user = readUser()
   return user?.email ? user : null
 }
 
 export function saveUser(user) {
-  writeValue(USER_KEY, user)
+  writeUser(user)
 }
 
 export function clearUser() {
-  removeValue(USER_KEY)
+  clearAuthToken()
+  writeUser(null)
+  removeLegacyAccount()
 }
 
-export function loadAccount() {
-  const account = readValue(ACCOUNT_KEY)
-  return account?.email ? account : null
+export async function registerAccount({ name, email, password }) {
+  return apiFetch('/api/auth/register/', {
+    method: 'POST',
+    auth: false,
+    body: { name, email, password },
+  })
 }
 
-export function registerAccount(account) {
-  writeValue(ACCOUNT_KEY, account)
-  saveUser(account)
-  return account
+export async function loginAccount({ email, password }) {
+  return apiFetch('/api/auth/login/', {
+    method: 'POST',
+    auth: false,
+    body: { email, password },
+  })
 }
 
-export function findAccount(email) {
-  const account = loadAccount()
-  return account && account.email === email ? account : null
+export async function verifyEmailOtp({ email, purpose, code }) {
+  const payload = await apiFetch('/api/auth/verify-otp/', {
+    method: 'POST',
+    auth: false,
+    body: { email, purpose, code },
+  })
+  return persistSession(payload)
+}
+
+export async function resendEmailOtp({ email, purpose }) {
+  return apiFetch('/api/auth/resend-otp/', {
+    method: 'POST',
+    auth: false,
+    body: { email, purpose },
+  })
+}
+
+export async function refreshCurrentUser() {
+  if (!getAuthToken()) {
+    writeUser(null)
+    return null
+  }
+  try {
+    const payload = await apiFetch('/api/auth/me/')
+    writeUser(payload.user)
+    return payload.user
+  } catch (error) {
+    if (error?.status === 401) {
+      clearUser()
+      return null
+    }
+    throw error
+  }
+}
+
+export async function signOutAccount() {
+  try {
+    if (getAuthToken()) await apiFetch('/api/auth/logout/', { method: 'POST' })
+  } catch {
+    // Local sign-out should succeed even if the server is unreachable.
+  } finally {
+    clearUser()
+  }
 }

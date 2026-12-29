@@ -37,6 +37,7 @@ ALLOWED_HOSTS = []
 
 INSTALLED_APPS = [
     'corsheaders',
+    'BriefReady',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -81,8 +82,13 @@ WSGI_APPLICATION = 'BriefReady.wsgi.application'
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.getenv('DB_NAME', 'briefready_db'),
+        'USER': os.getenv('DB_USER', 'br_user'),
+        'PASSWORD': os.getenv('DB_PASSWORD', ''),
+        'HOST': os.getenv('DB_HOST', 'localhost'),
+        'PORT': os.getenv('DB_PORT', '5432'),
+        'CONN_MAX_AGE': 60,
     }
 }
 
@@ -96,6 +102,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 6},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -148,3 +155,43 @@ LLM_API_KEY = os.getenv('LLM_API_KEY', '').strip()
 LLM_API_BASE_URL = os.getenv('LLM_API_BASE_URL', 'https://integrate.api.nvidia.com/v1').rstrip('/')
 LLM_MODEL = os.getenv('LLM_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
 LLM_MAX_INPUT_CHARS = 5000
+
+
+# Temporary review state (Redis, TTL-based)
+
+REVIEW_REDIS_URL = os.getenv('REVIEW_REDIS_URL', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
+REVIEW_SESSION_TTL_SECONDS = int(os.getenv('REVIEW_SESSION_TTL_SECONDS', '86400'))
+REVIEW_SESSION_MAX_MESSAGES = 50
+REVIEW_SESSION_MAX_CHARS = 5000
+
+
+# Async analysis queue (Celery + Redis)
+
+CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/1')
+CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', 'redis://127.0.0.1:6379/2')
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 600
+CELERY_TASK_SOFT_TIME_LIMIT = 540
+CELERY_RESULT_EXPIRES = 3600
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+AUTH_TOKEN_TTL_DAYS = int(os.getenv('AUTH_TOKEN_TTL_DAYS', '30'))
+
+# Email OTP delivery
+
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('1', 'true', 'yes', 'on')
+EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').lower() in ('1', 'true', 'yes', 'on')
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '').strip()
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '').replace(' ', '').strip()
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
+DEFAULT_FROM_EMAIL = os.getenv(
+    'DEFAULT_FROM_EMAIL',
+    f'BriefReady <{EMAIL_HOST_USER}>' if EMAIL_HOST_USER else 'BriefReady <no-reply@briefready.local>',
+)
+
+OTP_TTL_SECONDS = int(os.getenv('OTP_TTL_SECONDS', '600'))
+OTP_RESEND_COOLDOWN_SECONDS = int(os.getenv('OTP_RESEND_COOLDOWN_SECONDS', '60'))
+OTP_MAX_ATTEMPTS = int(os.getenv('OTP_MAX_ATTEMPTS', '5'))

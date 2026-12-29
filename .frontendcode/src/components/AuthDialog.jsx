@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowRight,
+  CheckCircle,
   EnvelopeSimple,
   Lock,
   User,
   WarningCircle,
   X,
 } from '@phosphor-icons/react'
-import { findAccount, registerAccount, saveUser } from '../auth'
+import { loginAccount, registerAccount, resendEmailOtp, verifyEmailOtp } from '../auth'
 
 function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
@@ -17,7 +18,13 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [step, setStep] = useState('form')
+  const [pending, setPending] = useState(null)
+  const [resendIn, setResendIn] = useState(0)
+  const [info, setInfo] = useState('')
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const isSignUp = mode === 'signup'
 
   useEffect(() => {
@@ -36,10 +43,22 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
 
   useEffect(() => {
     setError('')
+    setInfo('')
+    setStep('form')
+    setPending(null)
+    setCode('')
+    setResendIn(0)
   }, [mode])
 
-  function handleSubmit(event) {
+  useEffect(() => {
+    if (step !== 'otp' || resendIn <= 0) return undefined
+    const timer = window.setTimeout(() => setResendIn((current) => Math.max(0, current - 1)), 1000)
+    return () => window.clearTimeout(timer)
+  }, [step, resendIn])
+
+  async function handleSubmit(event) {
     event.preventDefault()
+    if (submitting) return
     const cleanEmail = email.trim().toLowerCase()
     const cleanName = name.trim()
 
@@ -56,24 +75,87 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
       return
     }
 
-    if (isSignUp) {
-      if (findAccount(cleanEmail)) {
-        setError('An account already exists for this email. Try signing in instead.')
-        return
-      }
-      const account = registerAccount({ name: cleanName, email: cleanEmail })
-      onAuthenticated(account)
+    setSubmitting(true)
+    setError('')
+    setInfo('')
+    try {
+      const challenge = isSignUp
+        ? await registerAccount({ name: cleanName, email: cleanEmail, password })
+        : await loginAccount({ email: cleanEmail, password })
+      setPending({
+        email: challenge.email || cleanEmail,
+        purpose: challenge.purpose || (isSignUp ? 'signup' : 'login'),
+      })
+      setCode('')
+      setResendIn(challenge.resend_after_seconds ?? 60)
+      setStep('otp')
+    } catch (submitError) {
+      setError(submitError?.message || 'Could not complete authentication. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleVerify(event) {
+    event.preventDefault()
+    if (submitting || !pending) return
+    if (code.length !== 6) {
+      setError('Enter the 6-digit verification code.')
       return
     }
 
-    const account = findAccount(cleanEmail)
-    if (!account) {
-      setError('No account found for this email in this browser. Create one first.')
-      return
+    setSubmitting(true)
+    setError('')
+    setInfo('')
+    try {
+      const account = await verifyEmailOtp({ ...pending, code })
+      onAuthenticated(account)
+    } catch (verifyError) {
+      setError(verifyError?.message || 'Could not verify the code. Please try again.')
+    } finally {
+      setSubmitting(false)
     }
-    saveUser(account)
-    onAuthenticated(account)
   }
+
+  async function handleResend() {
+    if (!pending || resendIn > 0 || submitting) return
+    setSubmitting(true)
+    setError('')
+    setInfo('')
+    try {
+      const challenge = await resendEmailOtp(pending)
+      setResendIn(challenge.resend_after_seconds ?? 60)
+      setInfo(`A new code was sent to ${pending.email}.`)
+    } catch (resendError) {
+      if (resendError?.retryAfter) setResendIn(resendError.retryAfter)
+      setError(resendError?.message || 'Could not resend the code. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function handleChangeEmail() {
+    setStep('form')
+    setPending(null)
+    setCode('')
+    setInfo('')
+    setError('')
+    setResendIn(0)
+  }
+
+  const badgeLabel = step === 'otp'
+    ? isSignUp
+      ? 'Verify email'
+      : 'Two-step sign in'
+    : isSignUp
+      ? 'Create account'
+      : 'Welcome back'
+
+  const heading = step === 'otp'
+    ? 'Check your inbox.'
+    : isSignUp
+      ? 'Save your briefs.'
+      : 'Sign in to BriefReady.'
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto p-4">
@@ -99,78 +181,132 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
         </button>
 
         <span className="inline-flex items-center rounded-full bg-teal/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal ring-1 ring-teal/15">
-          {isSignUp ? 'Create account' : 'Welcome back'}
+          {badgeLabel}
         </span>
         <h2
           id="auth-dialog-title"
           className="mt-4 font-display text-[32px] font-semibold leading-[1.08] tracking-[-0.025em] text-navy"
         >
-          {isSignUp ? 'Save your briefs.' : 'Sign in to BriefReady.'}
+          {heading}
         </h2>
         <p className="mt-2 text-sm leading-6 text-muted">
-          {isSignUp
-            ? 'Create an account to save drafts and revisit them later. You can keep using the core flow as a guest.'
-            : 'Sign in to unlock saved drafts and request history on this browser.'}
+          {step === 'otp'
+            ? `We sent a 6-digit code to ${pending?.email}. Enter it below to ${
+                isSignUp ? 'finish creating your account' : 'sign in'
+              }.`
+            : isSignUp
+              ? 'Create an account to save drafts and revisit them later. We’ll email a code to verify it’s you.'
+              : 'Sign in to unlock saved drafts and request history on any device. We’ll email a one-time code to verify it’s you.'}
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          {isSignUp && (
-            <label className="block">
-              <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">
-                Full name
-              </span>
-              <span className="relative mt-1.5 block">
-                <User
-                  size={17}
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-                />
+        <form onSubmit={step === 'otp' ? handleVerify : handleSubmit} className="mt-6 space-y-4">
+          {step === 'otp' ? (
+            <>
+              <label className="block">
+                <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">
+                  Verification code
+                </span>
                 <input
                   type="text"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Your name"
-                  className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  value={code}
+                  onChange={(event) => {
+                    setCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+                    if (error) setError('')
+                  }}
+                  placeholder="000000"
+                  className="mt-1.5 w-full rounded-xl border border-line bg-white px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] text-navy outline-none transition placeholder:text-muted/30 focus:border-teal focus:ring-2 focus:ring-teal/15"
                 />
-              </span>
-            </label>
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={handleChangeEmail}
+                  className="font-bold text-muted underline-offset-2 transition hover:text-navy hover:underline"
+                >
+                  Use a different email
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResend}
+                  disabled={resendIn > 0 || submitting}
+                  className="font-bold text-teal underline-offset-2 transition hover:underline disabled:cursor-default disabled:text-muted disabled:no-underline"
+                >
+                  {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {isSignUp && (
+                <label className="block">
+                  <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">
+                    Full name
+                  </span>
+                  <span className="relative mt-1.5 block">
+                    <User
+                      size={17}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      type="text"
+                      autoComplete="name"
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="Your name"
+                      className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                    />
+                  </span>
+                </label>
+              )}
+
+              <label className="block">
+                <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Email</span>
+                <span className="relative mt-1.5 block">
+                  <EnvelopeSimple
+                    size={17}
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                  />
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                  />
+                </span>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Password</span>
+                <span className="relative mt-1.5 block">
+                  <Lock
+                    size={17}
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                  />
+                  <input
+                    type="password"
+                    autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="At least 6 characters"
+                    className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
+                  />
+                </span>
+              </label>
+            </>
           )}
 
-          <label className="block">
-            <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Email</span>
-            <span className="relative mt-1.5 block">
-              <EnvelopeSimple
-                size={17}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@example.com"
-                className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
-              />
-            </span>
-          </label>
-
-          <label className="block">
-            <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Password</span>
-            <span className="relative mt-1.5 block">
-              <Lock
-                size={17}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type="password"
-                autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="At least 6 characters"
-                className="w-full rounded-xl border border-line bg-white py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
-              />
-            </span>
-          </label>
+          {info && (
+            <p className="flex items-start gap-2 rounded-xl border border-confirmed/20 bg-confirmed-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-confirmed">
+              <CheckCircle size={16} className="mt-0.5 shrink-0" />
+              {info}
+            </p>
+          )}
 
           {error && (
             <p className="flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
@@ -181,25 +317,37 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
 
           <button
             type="submit"
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy px-5 py-3.5 text-sm font-bold text-white transition hover:bg-blue"
+            disabled={submitting}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy px-5 py-3.5 text-sm font-bold text-white transition hover:bg-blue disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSignUp ? 'Create account' : 'Sign in'}
+            {submitting
+              ? 'Please wait…'
+              : step === 'otp'
+                ? isSignUp
+                  ? 'Verify email'
+                  : 'Verify & sign in'
+                : isSignUp
+                  ? 'Send verification code'
+                  : 'Send sign-in code'}
             <ArrowRight size={16} weight="bold" />
           </button>
         </form>
 
-        <p className="mt-4 text-center text-xs text-muted">
-          {isSignUp ? 'Already have an account?' : 'New to BriefReady?'}{' '}
-          <button
-            type="button"
-            onClick={() => onModeChange(isSignUp ? 'signin' : 'signup')}
-            className="font-bold text-teal underline-offset-2 hover:underline"
-          >
-            {isSignUp ? 'Sign in' : 'Create an account'}
-          </button>
-        </p>
+        {step === 'form' && (
+          <p className="mt-4 text-center text-xs text-muted">
+            {isSignUp ? 'Already have an account?' : 'New to BriefReady?'}{' '}
+            <button
+              type="button"
+              onClick={() => onModeChange(isSignUp ? 'signin' : 'signup')}
+              className="font-bold text-teal underline-offset-2 hover:underline"
+            >
+              {isSignUp ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>
+        )}
         <p className="mt-5 border-t border-line pt-4 text-center text-[11px] leading-5 text-muted">
-          Preview mode: account details stay in this browser. Passwords are never stored.
+          Accounts are stored on the BriefReady server. Passwords are hashed, and a one-time email
+          code is required for every sign-in.
         </p>
       </div>
     </div>

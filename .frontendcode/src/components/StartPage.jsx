@@ -5,6 +5,7 @@ import {
   ChatCircleDots,
   Check,
   CheckCircle,
+  ClockCounterClockwise,
   FileText,
   FloppyDisk,
   ListChecks,
@@ -14,12 +15,12 @@ import {
   Target,
   WarningCircle,
 } from '@phosphor-icons/react'
+import { listSavedRequests, saveRequestToAccount } from '../api'
 import { samples } from '../data/samples'
 import { UnderlineScribble } from './Doodles'
 
 // Mirrors LLM_MAX_INPUT_CHARS in Django settings and validates before submit.
 const MAX_CHARS = 5000
-const SAVED_REQUESTS_KEY = 'briefready_saved_requests'
 
 function getInitials(user) {
   const parts = user?.name?.trim().split(/\s+/).filter(Boolean) ?? []
@@ -36,6 +37,10 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
   const [error, setError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [savedRequests, setSavedRequests] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
   const textareaRef = useRef(null)
 
   useEffect(() => {
@@ -46,6 +51,45 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
   useEffect(() => {
     setSaved(false)
   }, [user?.email])
+
+  useEffect(() => {
+    let active = true
+    if (!user?.email) {
+      setSavedRequests([])
+      setHistoryError('')
+      setHistoryLoading(false)
+      return undefined
+    }
+
+    setHistoryLoading(true)
+    setHistoryError('')
+    listSavedRequests()
+      .then((items) => {
+        if (active) setSavedRequests(items)
+      })
+      .catch((error) => {
+        if (!active) return
+        if (error?.status === 401) {
+          setSavedRequests([])
+          return
+        }
+        setHistoryError(error?.message || 'Could not load saved requests.')
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [user?.email])
+
+  function loadSavedRequest(item) {
+    setText(item.text)
+    setError('')
+    setSaveError('')
+    setSaved(false)
+    textareaRef.current?.focus()
+  }
 
   function useSample(sample) {
     setText(sample.original)
@@ -66,8 +110,8 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
     onReviewRequest(text.trim())
   }
 
-  // Draft saving is gated behind local authentication by design.
-  function handleSave() {
+  // Draft saving requires a real backend account and persists in PostgreSQL.
+  async function handleSave() {
     if (!user) {
       onOpenAuth('signup')
       return
@@ -77,27 +121,23 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
       textareaRef.current?.focus()
       return
     }
+    if (saving) return
 
+    setSaving(true)
+    setSaveError('')
     try {
-      const key = `${SAVED_REQUESTS_KEY}:${user.email}`
-      let existing = []
-      try {
-        const parsed = JSON.parse(window.localStorage.getItem(key) || '[]')
-        existing = Array.isArray(parsed) ? parsed : []
-      } catch {
-        existing = []
-      }
-
-      const next = [
-        { id: Date.now(), text: text.trim(), savedAt: new Date().toISOString() },
-        ...existing,
-      ].slice(0, 20)
-      window.localStorage.setItem(key, JSON.stringify(next))
+      const item = await saveRequestToAccount(text.trim())
+      setSavedRequests((current) => [item, ...current].slice(0, 50))
       setSaved(true)
-      setSaveError('')
       setError('')
-    } catch {
-      setSaveError('This browser could not save the draft. Check your storage settings and try again.')
+    } catch (saveRequestError) {
+      if (saveRequestError?.status === 401) {
+        setSaveError('Your session has expired. Sign in again to save this request.')
+      } else {
+        setSaveError(saveRequestError?.message || 'Could not save the request. Please try again.')
+      }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -210,7 +250,7 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={saved}
+                  disabled={saved || saving}
                   className={`inline-flex items-center justify-center gap-2 rounded-full border px-5 py-3 text-sm font-bold transition ${
                     saved
                       ? 'cursor-default border-confirmed/25 bg-confirmed-bg text-confirmed'
@@ -228,8 +268,10 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
                   )}
                   {user
                     ? saved
-                      ? 'Saved on this device'
-                      : 'Save & revisit'
+                      ? 'Saved to your account'
+                      : saving
+                        ? 'Saving…'
+                        : 'Save & revisit'
                     : 'Sign in to save & revisit'}
                 </button>
               </div>
@@ -311,7 +353,7 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
                 </div>
                 <p className="mt-4 flex items-start gap-2 text-sm leading-6 text-muted">
                   <CheckCircle size={17} weight="fill" className="mt-1 shrink-0 text-confirmed" />
-                  You’re signed in. Saving and request history are unlocked on this browser.
+                  You’re signed in. Saved drafts and request history sync to your account.
                 </p>
               </div>
             ) : (
@@ -334,6 +376,54 @@ export default function StartPage({ user, initialText = '', onOpenAuth, onGoHome
                   Sign in or create account
                   <ArrowRight size={16} weight="bold" />
                 </button>
+              </div>
+            )}
+
+            {user && (
+              <div className="rounded-[28px] border border-line bg-white p-6 soft-shadow">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
+                    <ClockCounterClockwise size={17} className="text-teal" />
+                    Saved client requests
+                  </p>
+                  {!historyLoading && savedRequests.length > 0 && (
+                    <span className="rounded-full bg-soft px-2.5 py-1 text-[11px] font-bold text-muted">
+                      {savedRequests.length}
+                    </span>
+                  )}
+                </div>
+
+                {historyLoading && (
+                  <p className="mt-4 text-sm text-muted">Loading saved requests…</p>
+                )}
+                {historyError && (
+                  <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
+                    <WarningCircle size={16} className="mt-0.5 shrink-0" />
+                    {historyError}
+                  </p>
+                )}
+                {!historyLoading && !historyError && savedRequests.length === 0 && (
+                  <p className="mt-4 text-sm leading-6 text-muted">
+                    Nothing saved yet. Use “Save &amp; revisit” to keep a client request here.
+                  </p>
+                )}
+                {!historyLoading && savedRequests.length > 0 && (
+                  <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {savedRequests.slice(0, 12).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => loadSavedRequest(item)}
+                        className="block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
+                      >
+                        <span className="line-clamp-2 text-sm leading-5 text-ink">{item.text}</span>
+                        <span className="mt-1.5 block text-[11px] font-semibold text-muted">
+                          {new Date(item.savedAt).toLocaleString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

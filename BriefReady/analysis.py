@@ -1,3 +1,5 @@
+"""Source-grounded client-request analysis using the NVIDIA NIM chat API."""
+
 import json
 import logging
 import re
@@ -9,11 +11,11 @@ logger = logging.getLogger(__name__)
 
 
 class AnalysisError(Exception):
-    pass
+    """Raised when the model cannot return a usable analysis."""
 
 
 class AnalysisConfigurationError(AnalysisError):
-    pass
+    """Raised when required backend configuration (such as the API key) is missing."""
 
 
 SYSTEM_PROMPT = """You are BriefReady's requirements analyst. Turn a vague client message into a source-grounded project brief.
@@ -50,6 +52,7 @@ def _clean_text(value, max_length=240):
 
 
 def _find_exact_quote(message, quote):
+    """Return the quote using the original message casing, or None if not found."""
     raw_quote = _clean_text(quote, 220)
     if not raw_quote:
         return None
@@ -70,6 +73,7 @@ def _find_exact_quote(message, quote):
 
 
 def _extract_json(raw_text):
+    """Parse the first valid JSON object, tolerating stray prose or code fences."""
     text = (raw_text or '').strip()
     if not text:
         raise ValueError('The model returned an empty response.')
@@ -100,6 +104,12 @@ def _extract_json(raw_text):
 
 
 def _normalize_analysis(data, message):
+    """Validate and normalize model output against the product's golden rule.
+
+    Every confirmed/unclear quote must exist verbatim in the source message.
+    Pending fields are forced to the exact value "To be confirmed" so a guess
+    can never be presented as a confirmed requirement.
+    """
     if not isinstance(data, dict):
         raise ValueError('The analysis response must be a JSON object.')
 
@@ -242,6 +252,7 @@ def _normalize_analysis(data, message):
 
 
 def _call_model(client, text, is_retry=False):
+    """Call the configured model with thinking enabled and collect streamed text."""
     prompt = (
         'Analyze the client request between the <client_message> tags.\n'
         '<client_message>\n'
@@ -281,6 +292,7 @@ def _call_model(client, text, is_retry=False):
 
 
 def analyze_client_request(text):
+    """Analyze one client message, retrying once if parsing or the API fails."""
     if not settings.LLM_API_KEY:
         raise AnalysisConfigurationError('LLM_API_KEY is not configured.')
 

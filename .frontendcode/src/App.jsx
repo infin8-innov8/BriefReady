@@ -1,0 +1,1229 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  CaretDown,
+  ChatCircleDots,
+  Check,
+  CheckCircle,
+  ClipboardText,
+  Coffee,
+  Copy,
+  Eye,
+  FileText,
+  GraduationCap,
+  Heart,
+  Lightning,
+  List,
+  ListChecks,
+  LockKey,
+  PencilSimple,
+  Quotes,
+  ShieldCheck,
+  Sparkle,
+  Target,
+  User,
+  UsersThree,
+  WarningCircle,
+  X,
+} from '@phosphor-icons/react'
+import {
+  CoffeeDoodle,
+  HeroScene,
+  LogoMark,
+  SmallArrowDoodle,
+  UnderlineScribble,
+} from './components/Doodles'
+import InteractiveDemo from './components/InteractiveDemo'
+import AuthDialog from './components/AuthDialog'
+import ReviewPage from './components/ReviewPage'
+import StartPage from './components/StartPage'
+import UserMenu from './components/UserMenu'
+import { clearUser, loadUser, saveUser } from './auth'
+
+const COFFEE_URL = 'https://buymeacoffee.com/pranav_vasankar'
+const REQUEST_TEXT_KEY = 'briefready_request_text'
+
+// Map clean URL paths to the three client-side views.
+function getRoute(pathname = window.location.pathname) {
+  const path = pathname.replace(/\/+$/, '')
+  if (path === '/start') return 'start'
+  if (path === '/review') return 'review'
+  return 'home'
+}
+
+// Keep the active request in session storage so /review survives a page refresh
+// without storing client content permanently or in a database.
+function readStoredRequestText() {
+  try {
+    return window.sessionStorage.getItem(REQUEST_TEXT_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function storeRequestText(text) {
+  try {
+    if (text) {
+      window.sessionStorage.setItem(REQUEST_TEXT_KEY, text)
+    } else {
+      window.sessionStorage.removeItem(REQUEST_TEXT_KEY)
+    }
+  } catch {
+    // Session storage can be unavailable in private or restricted browser modes.
+  }
+}
+
+const navLinks = [
+  { label: 'How It Works', href: '#how-it-works' },
+  { label: 'Features', href: '#features' },
+  { label: 'Example', href: '#example' },
+  { label: 'About', href: '#about' },
+]
+
+function Reveal({ children, className = '', delay = 0 }) {
+  const ref = useRef(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setVisible(true)
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' },
+    )
+
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <div
+      ref={ref}
+      className={`reveal ${visible ? 'is-visible' : ''} ${className}`}
+      style={{ transitionDelay: `${delay}ms` }}
+    >
+      {children}
+    </div>
+  )
+}
+
+function SectionLabel({ children, tone = 'teal' }) {
+  const tones = {
+    teal: 'bg-teal/10 text-teal ring-teal/15',
+    blue: 'bg-blue/10 text-blue ring-blue/15',
+    amber: 'bg-[#b26a00]/10 text-[#b26a00] ring-[#b26a00]/15',
+    light: 'bg-white/10 text-[#bfe3e9] ring-white/15',
+  }
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] ring-1 ${tones[tone]}`}
+    >
+      <Sparkle size={13} weight="fill" />
+      {children}
+    </span>
+  )
+}
+
+function App() {
+  const [scrolled, setScrolled] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [route, setRoute] = useState(() => getRoute())
+  const [requestText, setRequestText] = useState(() => readStoredRequestText())
+  const [user, setUser] = useState(() => loadUser())
+  const [authMode, setAuthMode] = useState(null)
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 16)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    function onPopState() {
+      setRoute(getRoute())
+      setRequestText(readStoredRequestText())
+      setMenuOpen(false)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (route !== 'home') window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [route])
+
+  function goTo(path, hash = '') {
+    const url = hash ? `${path}#${hash}` : path
+    const current = `${window.location.pathname}${window.location.hash}`
+    if (current !== url) window.history.pushState({}, '', url)
+    setRoute(getRoute(path))
+    setMenuOpen(false)
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (hash) {
+          document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        } else {
+          window.scrollTo({ top: 0, behavior: 'auto' })
+        }
+      })
+    })
+  }
+
+  // A submitted request becomes the single source shown on the review page.
+  function handleReviewRequest(text) {
+    const cleanedText = text.trim()
+    setRequestText(cleanedText)
+    storeRequestText(cleanedText)
+    goTo('/review')
+  }
+
+  function handleStartNew() {
+    setRequestText('')
+    storeRequestText('')
+    goTo('/start')
+  }
+
+  function goToSection(hash) {
+    if (route === 'home') {
+      if (window.location.hash !== `#${hash}`) window.history.pushState({}, '', `/#${hash}`)
+      document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setMenuOpen(false)
+      return
+    }
+    goTo('/', hash)
+  }
+
+  function openAuth(mode) {
+    setMenuOpen(false)
+    setAuthMode(mode)
+  }
+
+  function handleAuthenticated(account) {
+    saveUser(account)
+    setUser(account)
+    setAuthMode(null)
+  }
+
+  function handleSignOut() {
+    clearUser()
+    setUser(null)
+  }
+
+  return (
+    <div className="min-h-screen overflow-x-hidden bg-paper text-ink">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-navy focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to content
+      </a>
+
+      <header
+        className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
+          scrolled || menuOpen || route !== 'home'
+            ? 'border-b border-line/80 bg-paper/88 shadow-[0_8px_30px_-22px_rgba(16,38,61,0.45)] backdrop-blur-xl'
+            : 'bg-transparent'
+        }`}
+      >
+        <nav
+          aria-label="Main navigation"
+          className="mx-auto flex h-[74px] max-w-7xl items-center justify-between px-5 sm:px-8"
+        >
+          <a
+            href="/"
+            className="group flex items-center gap-3"
+            onClick={(event) => {
+              event.preventDefault()
+              goTo('/')
+            }}
+          >
+            <LogoMark className="h-10 w-10 transition-transform duration-300 group-hover:-rotate-3" />
+            <span className="font-display text-[25px] font-semibold tracking-[-0.02em] text-navy">
+              BriefReady
+            </span>
+          </a>
+
+          <div className="hidden items-center gap-8 lg:flex">
+            {navLinks.map((link) => (
+              <a
+                key={link.href}
+                href={`/${link.href}`}
+                onClick={(event) => {
+                  event.preventDefault()
+                  goToSection(link.href.slice(1))
+                }}
+                className="text-sm font-semibold text-muted transition-colors hover:text-navy"
+              >
+                {link.label}
+              </a>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            <UserMenu
+              user={user}
+              onOpenAuth={openAuth}
+              onSignOut={handleSignOut}
+              onNewBrief={handleStartNew}
+            />
+            <button
+              type="button"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-white/80 text-navy lg:hidden"
+              aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              {menuOpen ? <X size={22} weight="bold" /> : <List size={22} weight="bold" />}
+            </button>
+          </div>
+        </nav>
+
+        {menuOpen && (
+          <div className="border-t border-line bg-paper/95 px-5 py-5 backdrop-blur-xl lg:hidden">
+            <div className="flex flex-col gap-1">
+              {navLinks.map((link) => (
+                <a
+                  key={link.href}
+                  href={`/${link.href}`}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    goToSection(link.href.slice(1))
+                  }}
+                  className="rounded-xl px-3 py-3 text-base font-semibold text-navy transition hover:bg-soft"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+      </header>
+
+      <main id="main">
+        {route === 'start' ? (
+          <StartPage
+            user={user}
+            initialText={requestText}
+            onOpenAuth={openAuth}
+            onGoHome={() => goTo('/')}
+            onReviewRequest={handleReviewRequest}
+          />
+        ) : route === 'review' ? (
+          <ReviewPage
+            requestText={requestText}
+            user={user}
+            onOpenAuth={openAuth}
+            onEditRequest={() => goTo('/start')}
+            onStartNew={handleStartNew}
+            onGoHome={() => goTo('/')}
+          />
+        ) : (
+          <>
+        {/* HERO */}
+        <section id="top" className="relative overflow-hidden pb-14 pt-32 sm:pt-36 lg:pb-20 lg:pt-40">
+          <div className="pointer-events-none absolute inset-0">
+            <div className="paper-grid absolute inset-x-0 top-0 h-[420px] opacity-45 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+            <div className="absolute -right-32 top-24 h-[420px] w-[420px] rounded-full bg-[#d8eef2] blur-3xl opacity-60" />
+            <div className="absolute -left-24 top-56 h-[300px] w-[300px] rounded-full bg-[#fff0cf] blur-3xl opacity-50" />
+          </div>
+
+          <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 sm:px-8 lg:grid-cols-[1.04fr_0.96fr] lg:gap-10">
+            <div>
+              <Reveal>
+                <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-white/80 px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
+                  <span className="h-2 w-2 rounded-full bg-teal" />
+                  Zero silent assumptions
+                </div>
+              </Reveal>
+
+              <Reveal delay={80}>
+                <h1 className="mt-6 max-w-[720px] font-display text-[44px] font-semibold leading-[1.04] tracking-[-0.035em] text-navy sm:text-[58px] lg:text-[66px] text-balance">
+                  Turn vague client requests into{' '}
+                  <span className="relative inline-block text-teal">
+                    clear, confident briefs.
+                    <UnderlineScribble className="absolute -bottom-2 left-0 h-3 w-full text-[#e3b45a]" />
+                  </span>
+                </h1>
+              </Reveal>
+
+              <Reveal delay={150}>
+                <p className="mt-7 max-w-[590px] text-[16.5px] leading-7 text-muted sm:text-[17.5px] sm:leading-8 text-pretty">
+                  Paste one messy message from WhatsApp, Slack, or email. BriefReady shows what is
+                  confirmed, what is unclear, and what is missing — then writes the exact questions
+                  to ask before you quote a price.
+                </p>
+              </Reveal>
+
+              <Reveal delay={220}>
+                <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <a
+                    href="/start"
+                    onClick={(event) => {
+                      event.preventDefault()
+                      goTo('/start')
+                    }}
+                    className="group inline-flex items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-navy/15 transition duration-300 hover:-translate-y-0.5 hover:bg-blue hover:shadow-xl hover:shadow-navy/20"
+                  >
+                    Get Started
+                    <ArrowRight
+                      size={18}
+                      weight="bold"
+                      className="transition-transform duration-300 group-hover:translate-x-0.5"
+                    />
+                  </a>
+                  <a
+                    href="#how-it-works"
+                    className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white/80 px-6 py-3.5 text-sm font-bold text-navy transition duration-300 hover:-translate-y-0.5 hover:border-teal/50 hover:bg-white"
+                  >
+                    See how it works
+                    <CaretDown size={16} weight="bold" />
+                  </a>
+                </div>
+              </Reveal>
+
+              <Reveal delay={290}>
+                <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+                  {['No login required', 'No permanent storage', 'Exact quote verification'].map(
+                    (item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted"
+                      >
+                        <CheckCircle size={16} weight="fill" className="text-confirmed" />
+                        {item}
+                      </span>
+                    ),
+                  )}
+                </div>
+                <p className="mt-6 flex items-center gap-2 text-xs font-medium text-muted">
+                  <UsersThree size={16} className="text-teal" />
+                  Built for freelancers, small teams, and student builders.
+                </p>
+              </Reveal>
+            </div>
+
+            <Reveal delay={180} className="relative">
+              <div className="relative mx-auto max-w-[590px]">
+                <div className="absolute -inset-4 -z-10 rounded-[42px] border border-line/70 bg-soft/60" />
+                <div className="relative overflow-hidden rounded-[34px] border border-line bg-white/60 p-2 backdrop-blur-sm soft-shadow">
+                  <div className="paper-grid relative overflow-hidden rounded-[27px] bg-[#f7fafc]/80">
+                    <HeroScene className="h-auto w-full" />
+                  </div>
+                </div>
+                <div className="absolute -left-3 bottom-4 hidden -rotate-3 items-center gap-2 rounded-2xl border border-line bg-white px-3 py-2 text-sm text-blue shadow-sm sm:flex">
+                  <span className="font-hand text-lg">client words stay visible</span>
+                  <SmallArrowDoodle className="h-5 w-8 -rotate-12 text-blue" />
+                </div>
+              </div>
+            </Reveal>
+          </div>
+
+          <Reveal delay={120} className="relative mx-auto mt-14 max-w-7xl px-5 sm:px-8 lg:mt-16">
+            <div className="grid overflow-hidden rounded-2xl border border-line bg-white/75 text-sm font-semibold text-muted backdrop-blur sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                ['bg-confirmed', 'Confirmed with exact quotes'],
+                ['bg-unclear', 'Unclear words flagged'],
+                ['bg-missing', 'Missing decisions surfaced'],
+                ['bg-teal', 'Draft written from facts only'],
+                ['bg-blue', '4–7 prioritised questions'],
+              ].map(([color, label], index) => (
+                <div
+                  key={label}
+                  className={`flex items-center gap-2.5 px-4 py-3.5 ${
+                    index > 0 ? 'border-t border-line sm:border-l sm:border-t-0' : ''
+                  }`}
+                >
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${color}`} />
+                  <span className="text-[12.5px] leading-5">{label}</span>
+                </div>
+              ))}
+            </div>
+          </Reveal>
+        </section>
+
+        {/* PROBLEM */}
+        <section className="border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+          <div className="mx-auto grid max-w-7xl items-center gap-14 px-5 sm:px-8 lg:grid-cols-[0.9fr_1.1fr]">
+            <Reveal>
+              <SectionLabel tone="amber">The hidden cost of a vague message</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+                Five missing decisions can hide inside one short message.
+              </h2>
+              <p className="mt-6 max-w-xl text-base leading-7 text-muted">
+                When a request is incomplete, builders guess to give a fast price. Generic AI tools
+                invent details to make the summary look complete. Both create a gap between what
+                the client meant and what gets built.
+              </p>
+
+              <div className="mt-8 space-y-3">
+                {[
+                  ['Inaccurate estimates', 'Time and cost quoted on fuzzy assumptions.'],
+                  ['Scope creep', 'Extra requests appear because boundaries were never written down.'],
+                  ['Unpaid rework', 'Hours lost redoing work that missed the unstated picture.'],
+                ].map(([title, text], index) => (
+                  <div key={title} className="flex items-start gap-3">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-missing-bg text-xs font-bold text-missing">
+                      {index + 1}
+                    </span>
+                    <p className="text-sm leading-6 text-ink">
+                      <span className="font-bold text-navy">{title}.</span>{' '}
+                      <span className="text-muted">{text}</span>
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </Reveal>
+
+            <Reveal delay={120}>
+              <div className="relative rounded-[30px] border border-line bg-paper p-5 sm:p-7 soft-shadow">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
+                    <ChatCircleDots size={17} className="text-blue" />
+                    One message
+                  </p>
+                  <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-unclear-bg px-2.5 py-1 text-[11px] font-bold text-unclear">
+                    <WarningCircle size={13} weight="fill" />
+                    3 vague phrases found
+                  </span>
+                </div>
+
+                <div className="mt-4 rounded-2xl rounded-tl-md border border-line bg-white p-4 text-[15px] leading-7 text-ink soft-shadow sm:p-5">
+                  “Can you build a{' '}
+                  <mark className="quote-mark quote-mark-active">modern</mark> website for my bakery{' '}
+                  <mark className="quote-mark quote-mark-active">quickly</mark>? Keep it simple.”
+                </div>
+
+                <div className="my-5 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-line" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-teal">
+                    BriefReady sorts it
+                    <ArrowRight size={13} weight="bold" />
+                  </span>
+                  <div className="h-px flex-1 bg-line" />
+                </div>
+
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-confirmed/20 bg-confirmed-bg p-4">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-confirmed">
+                      Confirmed
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2 text-sm text-ink">
+                      <span className="rounded-lg bg-white/75 px-2.5 py-1.5">
+                        “website for my bakery”
+                      </span>
+                      <span className="rounded-lg bg-white/75 px-2.5 py-1.5">
+                        “before next month”
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-unclear/20 bg-unclear-bg p-4">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-unclear">
+                      Unclear
+                    </p>
+                    <p className="mt-2 text-sm leading-6 text-ink/80">
+                      <span className="font-semibold text-navy">“modern”</span> — which style?{' '}
+                      <span className="font-semibold text-navy">“simple”</span> — what limits?{' '}
+                      <span className="font-semibold text-navy">“quickly”</span> — which exact date?
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-missing/20 bg-missing-bg p-4">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-missing">
+                      Missing
+                    </p>
+                    <p className="mt-2 text-sm leading-6 text-ink/80">
+                      Page count · required features · content owner · domain & hosting · definition
+                      of done
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-4 text-right font-hand text-xl text-blue">
+                  clarity before the quote ✦
+                </p>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+
+        {/* HOW IT WORKS */}
+        <section id="how-it-works" className="scroll-mt-20 py-20 sm:py-24 lg:py-28">
+          <div className="mx-auto grid max-w-7xl gap-14 px-5 sm:px-8 lg:grid-cols-[0.78fr_1.22fr]">
+            <Reveal className="lg:sticky lg:top-28 lg:self-start">
+              <SectionLabel>How it works</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+                From messy message to confident next step.
+              </h2>
+              <p className="mt-6 max-w-md text-base leading-7 text-muted">
+                Six simple steps take you from a copy-pasted chat message to a source-grounded brief
+                and a polite list of questions you can send right away.
+              </p>
+
+              <div className="mt-8 rounded-2xl border border-navy/10 bg-navy p-5 text-white soft-shadow">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#f4d78c]">
+                    <Sparkle size={20} weight="fill" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/55">
+                      The golden rule
+                    </p>
+                    <p className="mt-1 font-display text-xl leading-7 text-white">
+                      Never present a guess as a fact.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+
+            <div className="relative">
+              <div className="absolute bottom-8 left-[23px] top-8 hidden w-px bg-line sm:block" />
+              <div className="space-y-4">
+                {[
+                  {
+                    title: 'Paste the project request',
+                    text: 'Copy the exact message from WhatsApp, Slack, Discord, or email. Or load a built-in sample to test the whole flow instantly.',
+                    icon: ChatCircleDots,
+                  },
+                  {
+                    title: 'View the original side by side',
+                    text: 'The client’s words stay visible on the left. The structured BriefReady review appears on the right — never replacing the source.',
+                    icon: Eye,
+                  },
+                  {
+                    title: 'Review three clear labels',
+                    text: 'Confirmed facts quote the exact words. Unclear vague phrases are explained. Missing decisions are listed as gaps instead of being filled in.',
+                    icon: ListChecks,
+                  },
+                  {
+                    title: 'Inspect the draft brief & checklist',
+                    text: 'A clean Draft Project Brief and Deliverables Checklist are built only from confirmed facts. Every unresolved field says “To be confirmed.”',
+                    icon: FileText,
+                  },
+                  {
+                    title: 'Get prioritised client questions',
+                    text: 'A short list of 4–7 polite questions is ranked High, Medium, and Low priority so the biggest blockers are asked first.',
+                    icon: Target,
+                  },
+                  {
+                    title: 'Edit inline and copy',
+                    text: 'Change any line, add your own notes, then copy the brief, checklist, or client questions as plain text or Markdown.',
+                    icon: Copy,
+                  },
+                ].map((step, index) => {
+                  const Icon = step.icon
+                  return (
+                    <Reveal key={step.title} delay={index * 60}>
+                      <div className="group relative flex gap-4 rounded-2xl border border-line bg-white p-5 soft-shadow transition duration-300 hover:-translate-y-0.5 hover:border-teal/35 sm:p-6">
+                        <div className="relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal/20 bg-[#eef7f8] text-teal transition group-hover:bg-teal group-hover:text-white">
+                          <Icon size={22} weight="duotone" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+                              Step {index + 1}
+                            </span>
+                            <h3 className="font-display text-[22px] font-semibold leading-7 text-navy">
+                              {step.title}
+                            </h3>
+                          </div>
+                          <p className="mt-2 text-sm leading-6 text-muted">{step.text}</p>
+                        </div>
+                      </div>
+                    </Reveal>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* FEATURES BENTO */}
+        <section id="features" className="scroll-mt-20 border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <Reveal className="mx-auto max-w-2xl text-center">
+              <SectionLabel tone="blue">Built for clarity</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+                Everything you need to scope with confidence.
+              </h2>
+              <p className="mt-5 text-base leading-7 text-muted">
+                BriefReady does not try to replace your judgment. It surfaces the missing decisions
+                before work starts, so your judgment is grounded in facts.
+              </p>
+            </Reveal>
+
+            <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-6">
+              <Reveal className="lg:col-span-3">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#e6f1f5] text-blue">
+                      <ChatCircleDots size={22} weight="duotone" />
+                    </span>
+                    <h3 className="font-display text-2xl font-semibold text-navy">
+                      Original wording always visible
+                    </h3>
+                  </div>
+                  <p className="mt-3 text-sm leading-6 text-muted">
+                    BriefReady keeps the client’s exact pasted message beside the review. You can
+                    always check the source before trusting a summary.
+                  </p>
+                  <div className="mt-auto grid gap-2 pt-5 sm:grid-cols-2">
+                    <div className="rounded-xl border border-line bg-white px-3 py-2.5 text-xs leading-5 text-ink">
+                      <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-muted">
+                        Original
+                      </span>
+                      “build a modern website for my bakery quickly”
+                    </div>
+                    <div className="rounded-xl border border-teal/20 bg-white px-3 py-2.5 text-xs leading-5 text-ink">
+                      <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-teal">
+                        Structured
+                      </span>
+                      Goal · Style · Timeline · Content owner
+                    </div>
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={70} className="lg:col-span-3">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eef7f3] text-confirmed">
+                      <ListChecks size={22} weight="duotone" />
+                    </span>
+                    <h3 className="font-display text-2xl font-semibold text-navy">
+                      Three-way requirement classifier
+                    </h3>
+                  </div>
+                  <p className="mt-3 text-sm leading-6 text-muted">
+                    Every point gets a clear status with exact quotes — so anyone can scan the gaps
+                    in under five seconds.
+                  </p>
+                  <div className="mt-auto flex flex-wrap gap-2 pt-5">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-confirmed-bg px-3 py-1.5 text-xs font-bold text-confirmed">
+                      <CheckCircle size={14} weight="fill" /> Confirmed
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-unclear-bg px-3 py-1.5 text-xs font-bold text-unclear">
+                      <WarningCircle size={14} weight="fill" /> Unclear
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-missing-bg px-3 py-1.5 text-xs font-bold text-missing">
+                      <span className="h-2 w-2 rounded-full bg-missing" /> Missing
+                    </span>
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={110} className="lg:col-span-2">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-unclear-bg text-unclear">
+                    <WarningCircle size={22} weight="duotone" />
+                  </span>
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                    Vague-term detector
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-muted">
+                    Flags words like “modern”, “simple”, “ASAP” and “quickly” with a plain-English
+                    reason to clarify.
+                  </p>
+                  <div className="mt-auto flex flex-wrap gap-1.5 pt-4">
+                    {['modern', 'simple', 'ASAP', 'quickly'].map((word) => (
+                      <span
+                        key={word}
+                        className="rounded-lg bg-unclear-bg px-2 py-1 text-[11px] font-bold text-unclear"
+                      >
+                        {word}
+                      </span>
+                    ))}
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={160} className="lg:col-span-2">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#fff1d7] text-[#9b6200]">
+                    <ClipboardText size={22} weight="duotone" />
+                  </span>
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                    Strict “To be confirmed” markers
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-muted">
+                    Unresolved fields are never filled with a guess. They stay visibly open until
+                    the client answers.
+                  </p>
+                  <div className="mt-auto space-y-1.5 pt-4 text-xs font-semibold">
+                    <p className="flex items-center gap-2 text-ink/80">
+                      <span className="h-1.5 w-1.5 rounded-full bg-confirmed" /> Goal · confirmed
+                    </p>
+                    <p className="flex items-center gap-2 text-unclear">
+                      <span className="h-1.5 w-1.5 rounded-full border border-dashed border-unclear" />
+                      Pages · To be confirmed
+                    </p>
+                    <p className="flex items-center gap-2 text-unclear">
+                      <span className="h-1.5 w-1.5 rounded-full border border-dashed border-unclear" />
+                      Launch date · To be confirmed
+                    </p>
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={210} className="lg:col-span-2">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf1fb] text-blue">
+                    <Target size={22} weight="duotone" />
+                  </span>
+                  <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                    Prioritised client questions
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-muted">
+                    Short, polite questions ranked by impact — blockers first, style preferences
+                    last.
+                  </p>
+                  <div className="mt-auto space-y-1.5 pt-4">
+                    {[
+                      ['High', 'bg-missing-bg text-missing', '80%'],
+                      ['Medium', 'bg-unclear-bg text-unclear', '55%'],
+                      ['Low', 'bg-confirmed-bg text-confirmed', '35%'],
+                    ].map(([label, tone, width]) => (
+                      <div key={label} className="flex items-center gap-2">
+                        <span className={`w-14 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${tone}`}>
+                          {label}
+                        </span>
+                        <span className="h-1.5 rounded-full bg-soft" style={{ width }}>
+                          <span className={`block h-1.5 rounded-full ${tone.split(' ')[1].replace('text-', 'bg-')}`} />
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={260} className="lg:col-span-3">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow sm:flex-row sm:gap-6">
+                  <div className="flex-1">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eef7f3] text-confirmed">
+                      <PencilSimple size={22} weight="duotone" />
+                    </span>
+                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                      Inline editing & one-click copy
+                    </h3>
+                    <p className="mt-2 text-sm leading-6 text-muted">
+                      Edit every line in the brief, checklist, or questions. Copy clean plain text
+                      or Markdown when it sounds right.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex shrink-0 flex-col justify-center gap-2 sm:mt-0 sm:w-44">
+                    <div className="rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink shadow-sm">
+                      Draft brief · edited
+                    </div>
+                    <div className="flex items-center justify-between rounded-xl bg-navy px-3 py-2 text-xs font-bold text-white">
+                      Copy brief
+                      <span className="inline-flex items-center gap-1 text-[#9fe0c1]">
+                        <Check size={13} weight="bold" /> Copied
+                      </span>
+                    </div>
+                  </div>
+                </article>
+              </Reveal>
+
+              <Reveal delay={310} className="lg:col-span-3">
+                <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow sm:flex-row sm:gap-6">
+                  <div className="flex-1">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#eaf1fb] text-blue">
+                      <Lightning size={22} weight="duotone" />
+                    </span>
+                    <h3 className="mt-4 font-display text-[22px] font-semibold leading-7 text-navy">
+                      Open demo access & samples
+                    </h3>
+                    <p className="mt-2 text-sm leading-6 text-muted">
+                      No account wall. Try the full flow immediately with built-in sample requests
+                      for websites, apps, and stores. Sign in later when you want to save a draft.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex shrink-0 flex-col justify-center gap-1.5 sm:mt-0 sm:w-44">
+                    {['Bakery website', 'Gym mobile app', 'Clothing store'].map((name) => (
+                      <span
+                        key={name}
+                        className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </article>
+              </Reveal>
+            </div>
+          </div>
+        </section>
+
+        {/* INTERACTIVE EXAMPLE */}
+        <section id="example" className="scroll-mt-20 py-20 sm:py-24 lg:py-28">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <Reveal className="mx-auto max-w-2xl text-center">
+              <SectionLabel>Interactive example</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+                Paste a request. See the gaps instantly.
+              </h2>
+              <p className="mt-5 text-base leading-7 text-muted">
+                This is a live preview of the BriefReady workspace. Try the sample messages, switch
+                between the draft brief, checklist, and client questions, and click any quoted item
+                to trace it back to the client’s own words.
+              </p>
+            </Reveal>
+            <Reveal delay={120} className="mt-12">
+              <InteractiveDemo />
+            </Reveal>
+          </div>
+        </section>
+
+        {/* WHO IT'S FOR */}
+        <section className="border-y border-line bg-white py-20 sm:py-24 lg:py-28">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <Reveal className="max-w-2xl">
+              <SectionLabel tone="amber">Who it’s for</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-navy sm:text-5xl text-balance">
+                Built for the people who turn ideas into working products.
+              </h2>
+            </Reveal>
+
+            <div className="mt-12 grid gap-4 md:grid-cols-3">
+              {[
+                {
+                  icon: User,
+                  title: 'Independent freelancers',
+                  text: 'You talk directly to non-technical clients. BriefReady helps you ask the right questions before you give a price or timeline.',
+                  accent: 'text-blue bg-[#eaf1fb]',
+                },
+                {
+                  icon: UsersThree,
+                  title: 'Small teams & agencies',
+                  text: 'Everyone sees one shared view of confirmed facts and open gaps — instead of three people reading the same email differently.',
+                  accent: 'text-teal bg-teal/10',
+                },
+                {
+                  icon: GraduationCap,
+                  title: 'Students & new builders',
+                  text: 'Learn to spot vague scope early and ask confident, structured questions on your first client or hackathon projects.',
+                  accent: 'text-[#9b6200] bg-[#fff1d7]',
+                },
+              ].map((card, index) => {
+                const Icon = card.icon
+                return (
+                  <Reveal key={card.title} delay={index * 80}>
+                    <article className="card-hover flex h-full flex-col rounded-[26px] border border-line bg-paper p-6 soft-shadow">
+                      <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${card.accent}`}>
+                        <Icon size={24} weight="duotone" />
+                      </div>
+                      <h3 className="mt-5 font-display text-2xl font-semibold text-navy">
+                        {card.title}
+                      </h3>
+                      <p className="mt-3 text-sm leading-6 text-muted">{card.text}</p>
+                      <p className="mt-auto pt-5 font-hand text-lg text-blue">
+                        clarity before commitment
+                      </p>
+                    </article>
+                  </Reveal>
+                )
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* TRUST / ABOUT */}
+        <section
+          id="about"
+          className="scroll-mt-20 relative overflow-hidden bg-navy py-20 text-white sm:py-24 lg:py-28"
+        >
+          <div
+            className="pointer-events-none absolute inset-0 opacity-60"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(255,255,255,0.12) 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+            }}
+          />
+          <div className="pointer-events-none absolute -right-24 top-10 h-[360px] w-[360px] rounded-full bg-teal/20 blur-3xl" />
+          <div className="relative mx-auto grid max-w-7xl gap-14 px-5 sm:px-8 lg:grid-cols-[1fr_1.1fr]">
+            <Reveal>
+              <SectionLabel tone="light">Responsible by design</SectionLabel>
+              <h2 className="mt-5 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-white sm:text-5xl text-balance">
+                Zero silent assumptions. Built into every step.
+              </h2>
+              <p className="mt-6 max-w-lg text-base leading-7 text-white/70">
+                The goal is not to replace human judgment. It is to surface the missing decisions
+                before work starts, so builders and clients start from the same picture.
+              </p>
+              <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-sm">
+                <Quotes size={26} className="text-[#f4d78c]" weight="fill" />
+                <p className="mt-2 font-display text-2xl leading-8 text-white">
+                  “AI output can be wrong. Quote verification and human review reduce that risk.”
+                </p>
+                <p className="mt-3 text-xs font-semibold uppercase tracking-[0.14em] text-white/45">
+                  The BriefReady approach
+                </p>
+              </div>
+            </Reveal>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                {
+                  icon: ShieldCheck,
+                  title: 'No invented facts',
+                  text: 'If the client did not say it, BriefReady does not pretend it is true. Open items stay open.',
+                },
+                {
+                  icon: Quotes,
+                  title: 'Exact quote verification',
+                  text: 'Every Confirmed and Unclear item is checked against the exact original message.',
+                },
+                {
+                  icon: Eye,
+                  title: 'Human oversight',
+                  text: 'You review and edit every line before anything is copied and sent to the client.',
+                },
+                {
+                  icon: LockKey,
+                  title: 'No permanent storage',
+                  text: 'Client requests are processed in memory. No login, no database lock-in, no silent data collection.',
+                },
+              ].map((card, index) => {
+                const Icon = card.icon
+                return (
+                  <Reveal key={card.title} delay={index * 70}>
+                    <article className="card-hover h-full rounded-2xl border border-white/10 bg-white/[0.065] p-5 backdrop-blur-sm">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-[#bfe3e9]">
+                        <Icon size={21} weight="duotone" />
+                      </div>
+                      <h3 className="mt-4 font-display text-xl font-semibold text-white">
+                        {card.title}
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-white/65">{card.text}</p>
+                    </article>
+                  </Reveal>
+                )
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* BUY US A COFFEE */}
+        <section className="py-16 sm:py-20">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <Reveal>
+              <div className="relative overflow-hidden rounded-[32px] border border-[#ead8b6] bg-cream p-7 sm:p-10 lg:p-12">
+                <div className="pointer-events-none absolute -right-10 -top-16 h-52 w-52 rounded-full bg-[#f7e3bd]/70 blur-2xl" />
+                <div className="relative flex flex-col items-start gap-8 lg:flex-row lg:items-center">
+                  <CoffeeDoodle className="h-32 w-36 shrink-0 sm:h-36 sm:w-40" />
+                  <div className="flex-1">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-[#9b6200] ring-1 ring-[#e5cfa3]">
+                      <Heart size={13} weight="fill" />
+                      Support the builders
+                    </span>
+                    <h2 className="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-[-0.025em] text-navy sm:text-[44px] text-balance">
+                      Enjoying BriefReady? Buy us a coffee.
+                    </h2>
+                    <p className="mt-4 max-w-2xl text-base leading-7 text-ink/70">
+                      If BriefReady saves you time on your next project scoping call, you can
+                      support the two creators with a coffee. It helps us keep polishing the
+                      product and keeping the demo free and open.
+                    </p>
+                    <p className="mt-3 text-xs font-semibold text-ink/50">
+                      One-time support · no subscription
+                    </p>
+                  </div>
+                  <a
+                    href={COFFEE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#a86400] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-[#a86400]/20 transition duration-300 hover:-translate-y-0.5 hover:bg-[#8d5400]"
+                  >
+                    <Coffee size={18} weight="duotone" />
+                    Buy us a coffee
+                  </a>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+
+        {/* FINAL CTA */}
+        <section className="pb-20 pt-4 sm:pb-24 lg:pb-28">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <Reveal>
+              <div className="relative overflow-hidden rounded-[36px] bg-navy px-6 py-16 text-center text-white sm:px-12 sm:py-20">
+                <div
+                  className="pointer-events-none absolute inset-0 opacity-40"
+                  style={{
+                    backgroundImage:
+                      'radial-gradient(rgba(255,255,255,0.16) 1px, transparent 1px)',
+                    backgroundSize: '26px 26px',
+                  }}
+                />
+                <div className="pointer-events-none absolute -left-16 -top-20 h-72 w-72 rounded-full bg-teal/30 blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-24 -right-12 h-72 w-72 rounded-full bg-blue/40 blur-3xl" />
+                <div className="relative">
+                  <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-white/75">
+                    <Sparkle size={13} weight="fill" className="text-[#f4d78c]" />
+                    Clarify before you commit
+                  </p>
+                  <h2 className="mx-auto mt-6 max-w-3xl font-display text-4xl font-semibold leading-[1.06] tracking-[-0.03em] text-white sm:text-6xl text-balance">
+                    Clarify first.
+                    <br />
+                    Build with confidence.
+                  </h2>
+                  <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-white/70">
+                    Turn one vague client message into a source-grounded brief, an honest checklist,
+                    and the right questions to ask.
+                  </p>
+                  <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+                    <a
+                      href="/start"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        goTo('/start')
+                      }}
+                      className="group inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold text-navy transition duration-300 hover:-translate-y-0.5 hover:bg-[#eaf4f6]"
+                    >
+                      Get Started
+                      <ArrowRight
+                        size={18}
+                        weight="bold"
+                        className="transition-transform group-hover:translate-x-0.5"
+                      />
+                    </a>
+                    <a
+                      href="#example"
+                      className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-6 py-3.5 text-sm font-bold text-white transition duration-300 hover:bg-white/10"
+                    >
+                      Try a Sample Request
+                    </a>
+                  </div>
+                  <p className="mt-6 text-xs font-medium text-white/50">
+                    No login needed. Works right in your browser. Sign in only to save.
+                  </p>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+          </>
+        )}
+      </main>
+
+      {/* FOOTER */}
+      <footer className="bg-navy-deep pb-8 pt-16 text-white">
+        <div className="mx-auto max-w-7xl px-5 sm:px-8">
+          <div className="grid gap-10 lg:grid-cols-[1.05fr_0.65fr_1.2fr]">
+            <div>
+              <a
+                href="/"
+                className="inline-flex items-center gap-3"
+                onClick={(event) => {
+                  event.preventDefault()
+                  goTo('/')
+                }}
+              >
+                <LogoMark className="h-10 w-10" />
+                <span className="font-display text-[25px] font-semibold tracking-[-0.02em] text-white">
+                  BriefReady
+                </span>
+              </a>
+              <p className="mt-4 max-w-sm text-sm leading-6 text-white/60">
+                Turn vague client requests into clear, source-grounded project briefs and
+                prioritised questions — before work starts.
+              </p>
+              <p className="mt-4 font-hand text-xl text-[#f4d78c]">
+                Never present a guess as a fact.
+              </p>
+            </div>
+
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/40">
+                Explore
+              </p>
+              <ul className="mt-4 space-y-2.5 text-sm font-semibold">
+                {navLinks.map((link) => (
+                  <li key={link.href}>
+                    <a
+                      href={`/${link.href}`}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        goToSection(link.href.slice(1))
+                      }}
+                      className="text-white/70 transition hover:text-white"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/[0.045] p-5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/40">
+                Built by
+              </p>
+              <div className="mt-4 space-y-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal text-sm font-bold text-white">
+                    PV
+                  </span>
+                  <div>
+                    <p className="font-semibold text-white">Pranav Vasankar</p>
+                    <p className="mt-0.5 text-xs leading-5 text-white/55">
+                      Team Lead, Backend &amp; Analysis Engine Developer
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e3b45a] text-sm font-bold text-navy">
+                    MW
+                  </span>
+                  <div>
+                    <p className="font-semibold text-white">Manasvi Waghmare</p>
+                    <p className="mt-0.5 text-xs leading-5 text-white/55">
+                      Frontend Developer &amp; UI/UX Designer
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <p className="mt-5 border-t border-white/10 pt-4 text-xs leading-5 text-white/45">
+                Created with care for freelancers, small teams, and student builders.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-10 flex flex-col gap-2 border-t border-white/10 pt-6 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between">
+            <p>© 2026 BriefReady. All rights reserved.</p>
+            <p className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-teal" />
+              Clarify first. Build with confidence.
+            </p>
+          </div>
+        </div>
+      </footer>
+
+      {authMode && (
+        <AuthDialog
+          mode={authMode}
+          onModeChange={setAuthMode}
+          onClose={() => setAuthMode(null)}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
+    </div>
+  )
+}
+
+export default App

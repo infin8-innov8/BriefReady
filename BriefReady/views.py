@@ -1,3 +1,5 @@
+"""HTTP endpoints for the BriefReady analysis service."""
+
 import json
 import logging
 
@@ -12,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def _json_response(payload, status=200):
+    """Return JSON with no-store caching because requests may contain client data."""
     response = JsonResponse(payload, status=status)
     response['Cache-Control'] = 'no-store'
     return response
@@ -19,6 +22,7 @@ def _json_response(payload, status=200):
 
 @require_GET
 def health_check(request):
+    """Report service availability without exposing secrets."""
     return _json_response(
         {
             'status': 'ok',
@@ -31,6 +35,7 @@ def health_check(request):
 @csrf_exempt
 @require_POST
 def analyze_request(request):
+    """Validate a client request and return the normalized analysis payload."""
     try:
         payload = json.loads(request.body.decode('utf-8') or '{}')
     except (UnicodeDecodeError, json.JSONDecodeError):

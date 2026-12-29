@@ -222,5 +222,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-.frontendcode
+# Frontend dependencies, build output, and local environment files
+.frontendcode/node_modules/
+.frontendcode/dist/
+.frontendcode/.env
+.frontendcode/.env.local
+.frontendcode/.env.*.local
 BriefReady-frontend.zip

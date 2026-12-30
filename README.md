@@ -170,4 +170,10 @@ Built by **Team Activ8** (SRTTC, Kamshet) for the **HackTheFuture Hackathon** (W
 - **Pranav Mahendrapant Vasankar** — Team Lead, Backend, AI Pipeline & Cloud Deployment
 - **Manasvi Prakash Waghmare** — Frontend UI/UX, Interactive Review Workspace & Exports
 
+### Support
+
+If BriefReady saved you time during project scoping, consider supporting ongoing development:
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-pranav__vasankar-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000)](https://buymeacoffee.com/pranav_vasankar)
+
 Licensed under the [MIT License](LICENSE).

@@ -125,7 +125,7 @@ flowchart LR
     API["Django 5.2 WSGI<br/>Vercel Backend"]:::server
     Worker["Celery 5.6 Worker<br/>worker.py"]:::worker
     Broker[("Celery Broker / Results<br/>Redis locally · Vercel Queues in prod")]:::store
-    NIM["NVIDIA NIM<br/>nemotron-3.5-super-vl-120b-a12b"]:::ai
+    NIM["NVIDIA NIM<br/>nemotron-3.5-lightning-30b-a3b"]:::ai
     Redis[("Upstash Redis<br/>24h review timelines")]:::store
     PG[("Neon PostgreSQL<br/>accounts, chats, review links")]:::store
     SMTP["Gmail SMTP<br/>6-digit OTPs"]:::mail
@@ -164,7 +164,7 @@ flowchart LR
 | **Frontend** | React 18.3, Vite 6, Tailwind CSS 4, Phosphor Icons, Fontsource (`Fraunces`, `Inter`, `Plus Jakarta Sans`, `Caveat`) | Single-page app with light/dark themes, interactive demo, review workspace, and client sign-off flow |
 | **Exports** | `jsPDF` 4, `docx` 9, inline PNG logo (`?inline`) | Branded PDF, DOCX, Markdown, and TXT exports for both briefs and checklists |
 | **Backend** | Django 5.2.20, Python 3.13, `django-cors-headers` | Validation, authentication, saved data, client review links, and analysis job orchestration |
-| **AI Engine** | NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`) via `openai` 2.54 | Source-grounded requirement extraction with strict JSON parsing, retry, and deterministic quote verification |
+| **AI Engine** | NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`) via `openai` 2.54 | Source-grounded requirement extraction with strict JSON parsing, retry, and deterministic quote verification |
 | **Async Queue** | Celery 5.6.3, Kombu 5.6 | Non-blocking analysis jobs via `vercel://` in production and Redis locally |
 | **Durable Storage** | Neon PostgreSQL, `psycopg[binary]` 3.3 | `AuthToken`, `EmailOTP`, `SavedRequest`, `SavedAnalysis`, and `ClientReviewLink` |
 | **Ephemeral Storage** | Upstash Redis, `redis-py` 7.4 | 24-hour active review timelines keyed by opaque session ID |
@@ -218,7 +218,7 @@ BriefReady/
 - **Node.js 20+** and npm
 - **PostgreSQL** running locally or a Neon connection string
 - **Redis 6.0+** running locally or an Upstash `rediss://` URL
-- An **NVIDIA NIM API key** for `nvidia/nemotron-3.5-super-vl-120b-a12b`
+- An **NVIDIA NIM API key** for `nvidia/nemotron-3.5-lightning-30b-a3b`
 
 ### 1. Backend API
 

@@ -35,7 +35,7 @@ function buildCopyText(tab, sample) {
   }
   if (tab === 'questions') {
     return sample.questions
-      .map((q, index) => `${index + 1}. [${q.priority}] ${q.text}`)
+      .map((q, index) => `${index + 1}. ${q.text}`)
       .join('\n')
   }
   const confirmed = sample.confirmed

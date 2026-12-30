@@ -19,7 +19,7 @@ import { analyzeClientRequest } from '../api'
 import { writeClipboardText } from '../clipboard'
 import { MAX_CHAT_NAME_CHARS, MAX_REQUEST_CHARS } from '../constants'
 import { priorityStyles } from '../data/samples'
-import { downloadDraftBrief, getDraftBriefRows } from '../draftBrief'
+import { downloadChecklist, downloadDraftBrief, getDraftBriefRows } from '../draftBrief'
 import ShareReviewDialog from './ShareReviewDialog'
 
 // The tabs map directly to the structured sections returned by /api/analyze/.
@@ -88,7 +88,7 @@ function buildQuestionsCopyText(questions, selectedIndexes) {
   return questions
     .map((question, index) => ({ question, index }))
     .filter(({ index }) => selectedIndexes.has(index))
-    .map(({ question, index }) => `${index + 1}. [${question.priority}] ${question.question}`)
+    .map(({ question, index }) => `${index + 1}. ${question.question}`)
     .join('\n')
 }
 
@@ -109,7 +109,7 @@ function buildTabCopyText(tab, analysis) {
   }
   if (tab === 'questions') {
     return analysis.client_questions
-      .map((question, index) => `${index + 1}. [${question.priority}] ${question.question}`)
+      .map((question, index) => `${index + 1}. ${question.question}`)
       .join('\n')
   }
 
@@ -285,6 +285,7 @@ export default function ReviewPage({
   const [exportError, setExportError] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
   const exportMenuRef = useRef(null)
+  const messagesScrollRef = useRef(null)
 
   const clientQuestions = Array.isArray(analysis?.client_questions)
     ? analysis.client_questions
@@ -310,6 +311,32 @@ export default function ReviewPage({
     setExportError('')
     setExportMenuOpen(false)
   }, [analysis, clientQuestions.length])
+
+  useEffect(() => {
+    setExportMenuOpen(false)
+    setExportError('')
+  }, [activeTab])
+
+  // Keep the hovered quote visible inside the original client message box,
+  // even when the message is long or there are several message cards.
+  useEffect(() => {
+    if (!activeQuote) return
+    const container = messagesScrollRef.current
+    if (!container) return
+    const quote = activeQuote.trim().toLowerCase()
+    const marks = Array.from(container.querySelectorAll('mark.quote-mark-active'))
+    if (marks.length === 0) return
+    const mark =
+      marks.find((node) => node.textContent.trim().toLowerCase() === quote) ||
+      marks[marks.length - 1]
+    if (!mark) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    mark.scrollIntoView({
+      behavior: reduceMotion ? 'auto' : 'smooth',
+      block: 'nearest',
+      inline: 'nearest',
+    })
+  }, [activeQuote])
 
   useEffect(() => {
     if (!exportMenuOpen) return undefined
@@ -394,9 +421,16 @@ export default function ReviewPage({
     setExportError('')
     setExportingFormat(format)
     try {
-      await downloadDraftBrief(format, { analysis, projectName: projectTitle })
+      if (activeTab === 'checklist') {
+        await downloadChecklist(format, { analysis, projectName: projectTitle })
+      } else {
+        await downloadDraftBrief(format, { analysis, projectName: projectTitle })
+      }
     } catch (exportFailure) {
-      setExportError(exportFailure?.message || 'Could not export this draft brief.')
+      setExportError(
+        exportFailure?.message ||
+          `Could not export this ${activeTab === 'checklist' ? 'checklist' : 'draft brief'}.`,
+      )
     } finally {
       setExportingFormat(null)
     }
@@ -632,7 +666,10 @@ export default function ReviewPage({
               </p>
             </div>
 
-            <div className="review-scroll mt-4 min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:pr-1">
+            <div
+              ref={messagesScrollRef}
+              className="review-scroll mt-4 min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:pr-1"
+            >
               {safeMessages.map((message, index) => {
                 const maxLength = Math.max(
                   1,
@@ -882,7 +919,7 @@ export default function ReviewPage({
                           {copiedTarget === 'selected-questions' ? 'Copied' : 'Copy selected'}
                         </button>
                       </div>
-                    ) : activeTab === 'brief' ? (
+                    ) : activeTab === 'brief' || activeTab === 'checklist' ? (
                       <div
                         ref={exportMenuRef}
                         className="relative flex flex-wrap items-center gap-2"
@@ -896,7 +933,9 @@ export default function ReviewPage({
                           type="button"
                           aria-haspopup="menu"
                           aria-expanded={exportMenuOpen}
-                          aria-label="Export draft brief"
+                          aria-label={
+                            activeTab === 'checklist' ? 'Export checklist' : 'Export draft brief'
+                          }
                           disabled={Boolean(exportingFormat)}
                           onClick={() => setExportMenuOpen((open) => !open)}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal disabled:cursor-wait disabled:opacity-60"

@@ -126,25 +126,56 @@ export async function deleteReviewSession(sessionId) {
 }
 
 // ---------------------------------------------------------------------------
-// Shareable client review links (public token, snapshot + submitted response)
+// Shareable final approval links (public token, snapshot + submitted response)
 // ---------------------------------------------------------------------------
 
-export async function createClientReviewLink({ sessionId, projectName, analysis }) {
+export async function createClientReviewLink({
+  sessionId,
+  projectName,
+  analysis,
+  revise = false,
+  notifyOnResponse,
+}) {
   const payload = await apiFetch('/api/client-reviews/', {
     method: 'POST',
     body: {
       sessionId,
       projectName,
       analysis,
+      revise,
+      ...(typeof notifyOnResponse === 'boolean' ? { notifyOnResponse } : {}),
     },
   })
   return payload.review
+}
+
+export async function getClientReviewStatus(sessionId) {
+  const payload = await apiFetch(
+    `/api/client-reviews/?session_id=${encodeURIComponent(sessionId)}`,
+  )
+  return payload?.review || null
 }
 
 export async function getClientReviewLink(token) {
   const payload = await apiFetch(`/api/client-reviews/${encodeURIComponent(token)}/`, {
     auth: false,
   })
+  return payload.review
+}
+
+export async function updateClientReviewNotification(token, notifyOnResponse) {
+  const payload = await apiFetch(`/api/client-reviews/${encodeURIComponent(token)}/`, {
+    method: 'PATCH',
+    body: { notifyOnResponse },
+  })
+  return payload.review
+}
+
+export async function cancelClientReviewLink(token) {
+  const payload = await apiFetch(
+    `/api/client-reviews/${encodeURIComponent(token)}/cancel/`,
+    { method: 'POST' },
+  )
   return payload.review
 }
 
@@ -167,6 +198,30 @@ export async function submitClientReview(token, response) {
 export async function listChats() {
   const payload = await apiFetch('/api/chats/')
   return Array.isArray(payload?.results) ? payload.results : []
+}
+
+export async function listTrashedChats() {
+  const payload = await apiFetch('/api/chats/trash/')
+  return Array.isArray(payload?.results) ? payload.results : []
+}
+
+export async function trashChat(sessionId) {
+  return apiFetch(`/api/chats/${encodeURIComponent(sessionId)}/`, {
+    method: 'DELETE',
+  })
+}
+
+export async function restoreChat(sessionId) {
+  const payload = await apiFetch(`/api/chats/${encodeURIComponent(sessionId)}/restore/`, {
+    method: 'POST',
+  })
+  return payload.chat
+}
+
+export async function deleteChatPermanently(sessionId) {
+  return apiFetch(`/api/chats/${encodeURIComponent(sessionId)}/?permanent=1`, {
+    method: 'DELETE',
+  })
 }
 
 export async function saveChatToAccount(sessionId, state) {

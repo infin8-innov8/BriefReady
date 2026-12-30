@@ -2,21 +2,40 @@ import { useEffect, useState } from 'react'
 import {
   ArrowClockwise,
   ArrowSquareOut,
+  CaretDown,
   Check,
   Copy,
+  DownloadSimple,
+  EnvelopeSimple,
   LinkSimple,
+  Prohibit,
+  ShieldCheck,
   Sparkle,
   X,
 } from '@phosphor-icons/react'
-import { createClientReviewLink, getClientReviewLink } from '../api'
+import {
+  cancelClientReviewLink,
+  createClientReviewLink,
+  getClientReviewLink,
+  updateClientReviewNotification,
+} from '../api'
 import { writeClipboardText } from '../clipboard'
+import { downloadApprovedBrief } from '../draftBrief'
 import { ClientReviewSummary } from './ClientReviewSummary'
+import HoldToDeleteButton from './HoldToDeleteButton'
+
+const APPROVED_EXPORT_FORMATS = [
+  { format: 'pdf', label: 'PDF', extension: '.pdf' },
+  { format: 'md', label: 'Markdown', extension: '.md' },
+  { format: 'docx', label: 'Word', extension: '.docx' },
+  { format: 'txt', label: 'Plain text', extension: '.txt' },
+]
 
 function buildGreeting(projectName, url) {
   const name = String(projectName || '').trim() || 'this project'
   return `Hi,
 
-I’ve turned our conversation about ${name} into a short project brief. Please review the questions, confirm the scope, and sign off here:
+I’ve turned our conversation about ${name} into the final project scope. Please review it and approve it, request changes, or reject it here:
 
 ${url}
 
@@ -25,14 +44,31 @@ Thank you!`
 
 function statusLabel(status) {
   if (status === 'approved') return 'Approved'
+  if (status === 'rejected') return 'Rejected'
   if (status === 'changes_requested') return 'Changes requested'
+  if (status === 'cancelled') return 'Cancelled'
   return 'Waiting for client'
 }
 
 function statusTone(status) {
   if (status === 'approved') return 'border-confirmed/25 bg-confirmed-bg text-confirmed'
+  if (status === 'rejected') return 'border-missing/25 bg-missing-bg text-missing'
   if (status === 'changes_requested') return 'border-unclear/25 bg-unclear-bg text-unclear'
+  if (status === 'cancelled') return 'border-line bg-soft text-muted'
   return 'border-line bg-soft text-muted'
+}
+
+function formatHistoryDate(isoDate) {
+  if (!isoDate) return ''
+  const date = new Date(isoDate)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
 }
 
 export default function ShareReviewDialog({
@@ -41,6 +77,7 @@ export default function ShareReviewDialog({
   sessionId,
   projectName,
   analysis,
+  onReviewChange,
 }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -50,6 +87,15 @@ export default function ShareReviewDialog({
   const [copyError, setCopyError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState('')
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState(null)
+  const [exportError, setExportError] = useState('')
+  const [revising, setRevising] = useState(false)
+  const [reviseError, setReviseError] = useState('')
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+  const [notifySaving, setNotifySaving] = useState(false)
+  const [notifyError, setNotifyError] = useState('')
 
   useEffect(() => {
     if (!open) return undefined
@@ -58,6 +104,14 @@ export default function ShareReviewDialog({
     setError('')
     setCopyError('')
     setRefreshError('')
+    setExportMenuOpen(false)
+    setExportError('')
+    setReviseError('')
+    setRevising(false)
+    setCancelling(false)
+    setCancelError('')
+    setNotifySaving(false)
+    setNotifyError('')
     setCopiedTarget(null)
     setReview(null)
 
@@ -65,6 +119,7 @@ export default function ShareReviewDialog({
       .then((created) => {
         if (!active) return
         setReview(created)
+        onReviewChange?.(created)
         setGreeting(
           buildGreeting(
             created.projectName || projectName,
@@ -76,7 +131,7 @@ export default function ShareReviewDialog({
         if (!active) return
         setError(
           requestError?.message ||
-            'Could not create a client review link. Please try again.',
+            'Could not create a final approval link. Please try again.',
         )
       })
       .finally(() => {
@@ -105,8 +160,18 @@ export default function ShareReviewDialog({
   if (!open) return null
 
   const shareUrl = review ? `${window.location.origin}${review.path}` : ''
-  const submitted = Boolean(review && review.status !== 'pending')
+  const isPending = review?.status === 'pending'
+  const isCancelled = review?.status === 'cancelled'
+  const submitted = Boolean(review && !isPending && !isCancelled)
   const canCopy = Boolean(shareUrl)
+  const scopeChanged = Boolean(
+    review &&
+      (review.projectName !== (projectName || '') ||
+        JSON.stringify(review.analysis || {}) !== JSON.stringify(analysis || {})),
+  )
+  const canRevise = Boolean(
+    review && ((submitted && scopeChanged) || isCancelled) && !revising,
+  )
 
   async function copyText(target, text) {
     if (!text) return
@@ -120,6 +185,102 @@ export default function ShareReviewDialog({
     window.setTimeout(() => setCopiedTarget(null), 1800)
   }
 
+  async function handleExport(format) {
+    if (!review || review.status !== 'approved') return
+    setExportMenuOpen(false)
+    setExportError('')
+    setExportingFormat(format)
+    try {
+      await downloadApprovedBrief(format, {
+        analysis: review.analysis,
+        projectName: review.projectName,
+        approval: {
+          clientName: review.response?.clientName,
+          clientCompany: review.response?.clientCompany,
+          submittedAt: review.submittedAt,
+          statusLabel: 'Approved',
+        },
+      })
+    } catch (requestError) {
+      setExportError(requestError?.message || 'Could not export the approved brief.')
+    } finally {
+      setExportingFormat(null)
+    }
+  }
+
+  async function handleRevise() {
+    if (!review || revising) return
+    setRevising(true)
+    setReviseError('')
+    try {
+      const revised = await createClientReviewLink({
+        sessionId,
+        projectName,
+        analysis,
+        revise: true,
+        notifyOnResponse: review.notifyOnResponse ?? true,
+      })
+      setReview(revised)
+      onReviewChange?.(revised)
+      setGreeting(
+        buildGreeting(
+          revised.projectName || projectName,
+          `${window.location.origin}${revised.path}`,
+        ),
+      )
+      setExportMenuOpen(false)
+      setExportError('')
+    } catch (requestError) {
+      setReviseError(
+        requestError?.message || 'Could not create a new review link. Please try again.',
+      )
+    } finally {
+      setRevising(false)
+    }
+  }
+
+  async function handleCancelRequest() {
+    if (!review?.token || cancelling) return
+    setCancelling(true)
+    setCancelError('')
+    try {
+      const cancelled = await cancelClientReviewLink(review.token)
+      setReview(cancelled)
+      onReviewChange?.(cancelled)
+      setExportMenuOpen(false)
+      setExportError('')
+    } catch (requestError) {
+      setCancelError(
+        requestError?.message || 'Could not cancel this approval request. Please try again.',
+      )
+    } finally {
+      setCancelling(false)
+    }
+  }
+
+  async function handleNotifyChange(event) {
+    const nextValue = event.target.checked
+    if (!review?.token || notifySaving) return
+    const previousValue = review.notifyOnResponse
+    setReview((current) => (current ? { ...current, notifyOnResponse: nextValue } : current))
+    setNotifySaving(true)
+    setNotifyError('')
+    try {
+      const updated = await updateClientReviewNotification(review.token, nextValue)
+      setReview(updated)
+      onReviewChange?.(updated)
+    } catch (requestError) {
+      setReview((current) =>
+        current ? { ...current, notifyOnResponse: previousValue } : current,
+      )
+      setNotifyError(
+        requestError?.message || 'Could not save the email notification setting.',
+      )
+    } finally {
+      setNotifySaving(false)
+    }
+  }
+
   async function refreshStatus() {
     if (!review?.token || refreshing) return
     setRefreshing(true)
@@ -127,6 +288,7 @@ export default function ShareReviewDialog({
     try {
       const latest = await getClientReviewLink(review.token)
       setReview(latest)
+      onReviewChange?.(latest)
     } catch (requestError) {
       setRefreshError(
         requestError?.message || 'Could not check for a client response. Please try again.',
@@ -159,17 +321,17 @@ export default function ShareReviewDialog({
                 id="share-review-title"
                 className="font-display text-[22px] font-semibold leading-tight text-strong"
               >
-                Share with your client
+                Request final approval
               </h2>
               <p className="mt-0.5 text-xs leading-5 text-muted">
-                Send one link for questions, scope confirmation, and sign-off.
+                Send one link for final scope approval, changes, or rejection.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close share dialog"
+            aria-label="Close final approval dialog"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface hover:text-strong"
           >
             <X size={17} weight="bold" />
@@ -180,7 +342,7 @@ export default function ShareReviewDialog({
           {loading && (
             <div className="flex items-center gap-3 rounded-2xl border border-line bg-paper/70 p-4 text-sm font-semibold text-muted">
               <ArrowClockwise size={18} weight="bold" className="animate-spin text-teal" />
-              Preparing your client review link…
+              Preparing your final approval link…
             </div>
           )}
 
@@ -196,6 +358,7 @@ export default function ShareReviewDialog({
                   createClientReviewLink({ sessionId, projectName, analysis })
                     .then((created) => {
                       setReview(created)
+                      onReviewChange?.(created)
                       setGreeting(
                         buildGreeting(
                           created.projectName || projectName,
@@ -206,7 +369,7 @@ export default function ShareReviewDialog({
                     .catch((requestError) => {
                       setError(
                         requestError?.message ||
-                          'Could not create a client review link. Please try again.',
+                          'Could not create a final approval link. Please try again.',
                       )
                     })
                     .finally(() => setLoading(false))
@@ -225,7 +388,7 @@ export default function ShareReviewDialog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-teal">
                     <LinkSimple size={16} weight="bold" />
-                    Client review link
+                    Final approval link
                   </p>
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusTone(review.status)}`}
@@ -250,7 +413,7 @@ export default function ShareReviewDialog({
                     ) : (
                       <Copy size={14} weight="bold" />
                     )}
-                    {copiedTarget === 'link' ? 'Link copied' : 'Copy link'}
+                    {copiedTarget === 'link' ? 'Approval link copied' : 'Copy approval link'}
                   </button>
                   <a
                     href={shareUrl}
@@ -259,7 +422,7 @@ export default function ShareReviewDialog({
                     className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-bold text-strong transition hover:border-teal/50 hover:text-teal"
                   >
                     <ArrowSquareOut size={14} weight="bold" />
-                    Open client view
+                    Open final approval view
                   </a>
                 </div>
               </div>
@@ -305,28 +468,272 @@ export default function ShareReviewDialog({
               </div>
 
               {submitted ? (
-                <ClientReviewSummary review={review} />
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-paper/70 px-4 py-3">
-                  <p className="text-xs leading-5 text-muted">
-                    No response yet. The link stays active until the client submits.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={refreshing}
-                    onClick={refreshStatus}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <ArrowClockwise
-                      size={13}
-                      weight="bold"
-                      className={refreshing ? 'animate-spin' : ''}
-                    />
-                    {refreshing ? 'Checking…' : 'Check for response'}
-                  </button>
-                  {refreshError && (
-                    <p className="w-full text-xs font-semibold text-missing">{refreshError}</p>
+                <div className="space-y-4">
+                  <ClientReviewSummary review={review} />
+
+                  {review.status === 'approved' && (
+                    <div className="rounded-2xl border border-confirmed/25 bg-confirmed-bg/45 p-4">
+                      <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-confirmed">
+                        <ShieldCheck size={16} weight="fill" />
+                        Approved snapshot locked
+                      </p>
+                      <p className="mt-1.5 text-xs leading-5 text-muted">
+                        This version is stored as the agreed scope. Export it for your records or
+                        share it with your delivery team.
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <div className="relative">
+                          <button
+                            type="button"
+                            disabled={Boolean(exportingFormat)}
+                            onClick={() => setExportMenuOpen((open) => !open)}
+                            aria-expanded={exportMenuOpen}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <DownloadSimple size={14} weight="bold" />
+                            {exportingFormat
+                              ? `Exporting ${exportingFormat.toUpperCase()}…`
+                              : 'Export approved brief'}
+                            <CaretDown size={12} weight="bold" />
+                          </button>
+                          {exportMenuOpen && (
+                            <div className="absolute left-0 top-[calc(100%+0.45rem)] z-20 w-48 overflow-hidden rounded-xl border border-line bg-surface p-1.5 shadow-xl">
+                              {APPROVED_EXPORT_FORMATS.map((item) => (
+                                <button
+                                  key={item.format}
+                                  type="button"
+                                  onClick={() => handleExport(item.format)}
+                                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-bold text-strong transition hover:bg-soft hover:text-teal"
+                                >
+                                  {item.label}
+                                  <span className="font-medium text-muted">
+                                    {item.extension}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={refreshing}
+                          onClick={refreshStatus}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <ArrowClockwise
+                            size={13}
+                            weight="bold"
+                            className={refreshing ? 'animate-spin' : ''}
+                          />
+                          {refreshing ? 'Checking…' : 'Refresh status'}
+                        </button>
+                      </div>
+                      {exportError && (
+                        <p className="mt-2 text-xs font-semibold text-missing">{exportError}</p>
+                      )}
+                      {refreshError && (
+                        <p className="mt-2 text-xs font-semibold text-missing">{refreshError}</p>
+                      )}
+                    </div>
                   )}
+
+                  {review.status !== 'approved' && (
+                    <div className="rounded-2xl border border-line bg-paper/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                            Next step
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-muted">
+                            Update the scope in the workspace, then create a fresh review round for
+                            the client.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canRevise}
+                          onClick={handleRevise}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <ArrowClockwise
+                            size={14}
+                            weight="bold"
+                            className={revising ? 'animate-spin' : ''}
+                          />
+                          {revising ? 'Creating new link…' : 'Create new review round'}
+                        </button>
+                      </div>
+                      {!scopeChanged && (
+                        <p className="mt-2 text-[11px] leading-5 text-muted">
+                          Change the project name or scope first so the next round reflects the
+                          client’s feedback.
+                        </p>
+                      )}
+                      {reviseError && (
+                        <p className="mt-2 text-xs font-semibold text-missing">{reviseError}</p>
+                      )}
+                      {refreshError && (
+                        <p className="mt-2 text-xs font-semibold text-missing">{refreshError}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {review.status === 'approved' && scopeChanged && (
+                    <div className="rounded-2xl border border-unclear/25 bg-unclear-bg/45 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-[0.13em] text-unclear">
+                            Scope changed after approval
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-muted">
+                            The approved snapshot above stays locked. Create a new review round to
+                            ask the client to approve this revision.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canRevise}
+                          onClick={handleRevise}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-unclear/35 bg-surface px-4 py-2.5 text-xs font-bold text-unclear transition hover:border-unclear/60 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <ArrowClockwise
+                            size={14}
+                            weight="bold"
+                            className={revising ? 'animate-spin' : ''}
+                          />
+                          {revising ? 'Creating new link…' : 'Request re-approval'}
+                        </button>
+                      </div>
+                      {reviseError && (
+                        <p className="mt-2 text-xs font-semibold text-missing">{reviseError}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : isCancelled ? (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-line bg-paper/70 p-4">
+                    <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                      <Prohibit size={16} weight="bold" />
+                      Request cancelled
+                    </p>
+                    <p className="mt-1.5 text-xs leading-5 text-muted">
+                      The client can no longer submit a decision through the previous link.
+                      Create a new approval request when you are ready to try again.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!canRevise}
+                      onClick={handleRevise}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <ArrowClockwise
+                        size={14}
+                        weight="bold"
+                        className={revising ? 'animate-spin' : ''}
+                      />
+                      {revising ? 'Creating new link…' : 'Create new approval request'}
+                    </button>
+                    {reviseError && (
+                      <p className="mt-2 text-xs font-semibold text-missing">{reviseError}</p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-2xl border border-line bg-paper/70 p-4">
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3.5 transition hover:border-teal/40">
+                    <input
+                      type="checkbox"
+                      checked={review.notifyOnResponse !== false}
+                      onChange={handleNotifyChange}
+                      disabled={notifySaving}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-teal-solid)] disabled:cursor-wait"
+                    />
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5 text-xs font-bold text-strong">
+                        <EnvelopeSimple size={14} weight="bold" className="text-teal" />
+                        Email me when the client responds
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-5 text-muted">
+                        Get notified when they approve, request changes, or reject this scope.
+                      </span>
+                      {notifyError && (
+                        <span className="mt-1 block text-[11px] font-semibold text-missing">
+                          {notifyError}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs leading-5 text-muted">
+                      No response yet. The link stays active until the client submits.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={refreshing || cancelling}
+                        onClick={refreshStatus}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <ArrowClockwise
+                          size={13}
+                          weight="bold"
+                          className={refreshing ? 'animate-spin' : ''}
+                        />
+                        {refreshing ? 'Checking…' : 'Check for response'}
+                      </button>
+                      <HoldToDeleteButton
+                        onConfirm={handleCancelRequest}
+                        disabled={cancelling}
+                        label={cancelling ? 'Cancelling…' : 'Hold to cancel request'}
+                        holdingLabel="Keep holding to cancel…"
+                        icon={Prohibit}
+                        tone="amber"
+                        title="Press and hold to cancel this approval request"
+                        className="px-3.5 py-2"
+                      />
+                    </div>
+                  </div>
+                  {cancelError && (
+                    <p className="text-xs font-semibold text-missing">{cancelError}</p>
+                  )}
+                  {refreshError && (
+                    <p className="text-xs font-semibold text-missing">{refreshError}</p>
+                  )}
+                </div>
+              )}
+
+              {Array.isArray(review.history) && review.history.length > 0 && (
+                <div className="rounded-2xl border border-line bg-paper/70 p-4">
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                    <ShieldCheck size={15} weight="bold" className="text-teal" />
+                    Previous review rounds · {review.history.length}
+                  </p>
+                  <ul className="mt-3 space-y-2">
+                    {review.history.map((entry, index) => (
+                      <li
+                        key={`${entry.submittedAt || 'round'}-${index}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-bold text-strong">
+                            {entry.projectName || 'Project scope'}
+                          </span>
+                          {entry.submittedAt && (
+                            <span className="mt-0.5 block text-[11px] text-muted">
+                              {formatHistoryDate(entry.submittedAt)}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-[10px] font-bold ${statusTone(entry.status)}`}
+                        >
+                          {statusLabel(entry.status)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

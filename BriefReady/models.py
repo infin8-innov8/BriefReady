@@ -80,6 +80,7 @@ class SavedAnalysis(models.Model):
     messages = models.JSONField(default=list)
     analysis = models.JSONField(default=dict)
     analysis_text = models.TextField(blank=True, default='')
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
@@ -101,10 +102,14 @@ class ClientReviewLink(models.Model):
     STATUS_PENDING = 'pending'
     STATUS_APPROVED = 'approved'
     STATUS_CHANGES_REQUESTED = 'changes_requested'
+    STATUS_REJECTED = 'rejected'
+    STATUS_CANCELLED = 'cancelled'
     STATUS_CHOICES = [
         (STATUS_PENDING, 'Pending'),
         (STATUS_APPROVED, 'Approved'),
         (STATUS_CHANGES_REQUESTED, 'Changes requested'),
+        (STATUS_REJECTED, 'Rejected'),
+        (STATUS_CANCELLED, 'Cancelled'),
     ]
 
     token = models.CharField(
@@ -124,6 +129,8 @@ class ClientReviewLink(models.Model):
     project_name = models.CharField(max_length=120, blank=True, default='')
     analysis = models.JSONField(default=dict)
     response = models.JSONField(default=dict, blank=True)
+    history = models.JSONField(default=list, blank=True)
+    notify_on_response = models.BooleanField(default=True)
     status = models.CharField(
         max_length=24,
         choices=STATUS_CHOICES,
@@ -141,9 +148,11 @@ class ClientReviewLink(models.Model):
 class EmailOTP(models.Model):
     PURPOSE_SIGNUP = 'signup'
     PURPOSE_LOGIN = 'login'
+    PURPOSE_PASSWORD_RESET = 'password_reset'
     PURPOSE_CHOICES = [
         (PURPOSE_SIGNUP, 'Signup'),
         (PURPOSE_LOGIN, 'Login'),
+        (PURPOSE_PASSWORD_RESET, 'Password reset'),
     ]
 
     user = models.ForeignKey(

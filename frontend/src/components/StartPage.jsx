@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowCounterClockwise,
   ArrowLeft,
   ArrowRight,
   ChatCircleDots,
@@ -13,12 +14,22 @@ import {
   Quotes,
   Sparkle,
   Target,
+  Trash,
   WarningCircle,
 } from '@phosphor-icons/react'
-import { listChats, listSavedRequests, saveRequestToAccount } from '../api'
+import {
+  deleteChatPermanently,
+  listChats,
+  listSavedRequests,
+  listTrashedChats,
+  restoreChat,
+  saveRequestToAccount,
+  trashChat,
+} from '../api'
 import { MAX_REQUEST_CHARS } from '../constants'
 import { samples } from '../data/samples'
 import { UnderlineScribble } from './Doodles'
+import HoldToDeleteButton from './HoldToDeleteButton'
 
 const MAX_CHARS = MAX_REQUEST_CHARS
 
@@ -32,17 +43,6 @@ function getInitials(user) {
     .toUpperCase()
 }
 
-function formatChatTime(isoDate) {
-  const date = new Date(isoDate)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, {
-    day: '2-digit',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
-}
-
 export default function StartPage({
   user,
   initialText = '',
@@ -52,6 +52,7 @@ export default function StartPage({
   onGoHome,
   onReviewRequest,
   onOpenChat,
+  onChatTrashed,
 }) {
   const [text, setText] = useState(initialText || '')
   const [error, setError] = useState('')
@@ -64,6 +65,13 @@ export default function StartPage({
   const [chats, setChats] = useState([])
   const [chatsLoading, setChatsLoading] = useState(false)
   const [chatsError, setChatsError] = useState('')
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashedChats, setTrashedChats] = useState([])
+  const [trashLoading, setTrashLoading] = useState(false)
+  const [trashError, setTrashError] = useState('')
+  const [chatActionError, setChatActionError] = useState('')
+  const [busyChatId, setBusyChatId] = useState('')
+  const [trashRefresh, setTrashRefresh] = useState(0)
   const textareaRef = useRef(null)
 
   useEffect(() => {
@@ -136,6 +144,97 @@ export default function StartPage({
       active = false
     }
   }, [user?.email, chatsVersion])
+
+  useEffect(() => {
+    let active = true
+    if (!user?.email) {
+      setTrashedChats([])
+      setTrashError('')
+      setTrashLoading(false)
+      return undefined
+    }
+
+    setTrashLoading(true)
+    setTrashError('')
+    listTrashedChats()
+      .then((items) => {
+        if (active) setTrashedChats(items)
+      })
+      .catch((error) => {
+        if (!active) return
+        if (error?.status === 401) {
+          setTrashedChats([])
+          return
+        }
+        setTrashError(error?.message || 'Could not load your trash.')
+      })
+      .finally(() => {
+        if (active) setTrashLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [user?.email, chatsVersion, trashRefresh])
+
+  async function handleMoveToTrash(chat) {
+    if (!chat?.sessionId || busyChatId) return
+    setBusyChatId(chat.sessionId)
+    setChatActionError('')
+    try {
+      await trashChat(chat.sessionId)
+      setChats((current) => current.filter((item) => item.sessionId !== chat.sessionId))
+      setTrashRefresh((value) => value + 1)
+      onChatTrashed?.(chat.sessionId)
+    } catch (error) {
+      if (error?.status === 401) {
+        setChatActionError('Your session has expired. Sign in again to manage chats.')
+      } else {
+        setChatActionError(error?.message || 'Could not move this chat to the trash.')
+      }
+    } finally {
+      setBusyChatId('')
+    }
+  }
+
+  async function handleRestoreChat(chat) {
+    if (!chat?.sessionId || busyChatId) return
+    setBusyChatId(chat.sessionId)
+    setChatActionError('')
+    try {
+      const restored = await restoreChat(chat.sessionId)
+      setTrashedChats((current) => current.filter((item) => item.sessionId !== chat.sessionId))
+      setChats((current) => [
+        restored,
+        ...current.filter((item) => item.sessionId !== chat.sessionId),
+      ])
+    } catch (error) {
+      if (error?.status === 401) {
+        setChatActionError('Your session has expired. Sign in again to manage chats.')
+      } else {
+        setChatActionError(error?.message || 'Could not restore this chat.')
+      }
+    } finally {
+      setBusyChatId('')
+    }
+  }
+
+  async function handleDeletePermanently(chat) {
+    if (!chat?.sessionId || busyChatId) return
+    setBusyChatId(chat.sessionId)
+    setChatActionError('')
+    try {
+      await deleteChatPermanently(chat.sessionId)
+      setTrashedChats((current) => current.filter((item) => item.sessionId !== chat.sessionId))
+    } catch (error) {
+      if (error?.status === 401) {
+        setChatActionError('Your session has expired. Sign in again to manage chats.')
+      } else {
+        setChatActionError(error?.message || 'Could not permanently delete this chat.')
+      }
+    } finally {
+      setBusyChatId('')
+    }
+  }
 
   function loadSavedRequest(item) {
     setText(item.text)
@@ -435,17 +534,39 @@ export default function StartPage({
 
             {user && (
               <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow">
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted">
                     <ClockCounterClockwise size={17} className="text-teal" />
                     Your chats
                   </p>
-                  {!chatsLoading && chats.length > 0 && (
-                    <span className="rounded-full bg-soft px-2.5 py-1 text-[11px] font-bold text-muted">
-                      {chats.length}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {!chatsLoading && chats.length > 0 && (
+                      <span className="rounded-full bg-soft px-2.5 py-1 text-[11px] font-bold text-muted">
+                        {chats.length}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setTrashOpen((open) => !open)}
+                      aria-expanded={trashOpen}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                        trashOpen
+                          ? 'border-teal/40 bg-teal-tint text-teal'
+                          : 'border-line bg-surface text-muted hover:border-teal/40 hover:text-teal'
+                      }`}
+                    >
+                      <Trash size={12} weight="bold" />
+                      Trash{trashedChats.length > 0 ? ` ${trashedChats.length}` : ''}
+                    </button>
+                  </div>
                 </div>
+
+                {chatActionError && (
+                  <p className="mt-4 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
+                    <WarningCircle size={16} className="mt-0.5 shrink-0" />
+                    {chatActionError}
+                  </p>
+                )}
 
                 {chatsLoading && (
                   <p className="mt-4 text-sm text-muted">Loading your chats…</p>
@@ -464,32 +585,89 @@ export default function StartPage({
                 {!chatsLoading && chats.length > 0 && (
                   <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1">
                     {chats.slice(0, 20).map((chat) => (
-                      <button
+                      <div
                         key={chat.sessionId}
-                        type="button"
-                        onClick={() => onOpenChat(chat)}
-                        aria-label={`Open chat ${chat.name}`}
-                        className="block w-full rounded-xl border border-line bg-paper/70 p-3 text-left transition hover:border-teal/40 hover:bg-soft"
+                        className="flex items-center gap-1 rounded-xl border border-line bg-paper/70 pr-1.5 transition hover:border-teal/40 hover:bg-soft"
                       >
-                        <span className="flex items-start justify-between gap-2">
-                          <span className="line-clamp-2 text-sm font-bold leading-5 text-strong">
+                        <button
+                          type="button"
+                          onClick={() => onOpenChat(chat)}
+                          aria-label={`Open chat ${chat.name}`}
+                          className="min-w-0 flex-1 px-3 py-3 text-left"
+                        >
+                          <span className="line-clamp-2 block text-sm font-bold leading-5 text-strong">
                             {chat.name}
                           </span>
-                          {chat.messageCount > 1 && (
-                            <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-muted ring-1 ring-line">
-                              {chat.messageCount} messages
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted">
-                          {chat.text}
-                        </span>
-                        <span className="mt-1.5 block text-[11px] font-semibold text-muted">
-                          {formatChatTime(chat.updatedAt)}
-                          {chat.hasAnalysis ? ' · Review saved' : ' · No review yet'}
-                        </span>
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveToTrash(chat)}
+                          disabled={Boolean(busyChatId)}
+                          aria-label={`Move ${chat.name} to trash`}
+                          title="Move to trash"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-missing-bg hover:text-missing disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash size={15} />
+                        </button>
+                      </div>
                     ))}
+                  </div>
+                )}
+
+                {trashOpen && (
+                  <div className="mt-4 rounded-2xl border border-line bg-paper/70 p-3.5">
+                    <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.13em] text-muted">
+                      <Trash size={14} className="text-missing" />
+                      Trash
+                    </p>
+                    {trashLoading && (
+                      <p className="mt-3 text-xs font-semibold text-muted">Loading trash…</p>
+                    )}
+                    {trashError && (
+                      <p className="mt-3 flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3 py-2 text-xs font-semibold leading-5 text-missing">
+                        <WarningCircle size={15} className="mt-0.5 shrink-0" />
+                        {trashError}
+                      </p>
+                    )}
+                    {!trashLoading && !trashError && trashedChats.length === 0 && (
+                      <p className="mt-3 text-xs leading-5 text-muted">
+                        Trash is empty. Chats moved here can be restored or deleted forever.
+                      </p>
+                    )}
+                    {!trashLoading && trashedChats.length > 0 && (
+                      <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+                        {trashedChats.map((chat) => (
+                          <div
+                            key={chat.sessionId}
+                            className="rounded-xl border border-line bg-surface p-3"
+                          >
+                            <p className="line-clamp-2 text-sm font-bold leading-5 text-strong">
+                              {chat.name}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreChat(chat)}
+                                disabled={Boolean(busyChatId)}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <ArrowCounterClockwise size={13} weight="bold" />
+                                Restore
+                              </button>
+                              <HoldToDeleteButton
+                                onConfirm={() => handleDeletePermanently(chat)}
+                                disabled={Boolean(busyChatId)}
+                                label="Hold to delete"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-3 text-[11px] leading-5 text-muted">
+                      Press and hold the delete button until the bar fills. Releasing early keeps
+                      the chat safe.
+                    </p>
                   </div>
                 )}
               </div>
@@ -509,12 +687,6 @@ export default function StartPage({
                 >
                   <span className="line-clamp-2 block text-sm font-bold leading-5 text-strong">
                     {activeChat.name}
-                  </span>
-                  <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted">
-                    {activeChat.preview}
-                  </span>
-                  <span className="mt-1.5 block text-[11px] font-semibold text-muted">
-                    Temporary · sign in to keep old chats
                   </span>
                 </button>
               </div>

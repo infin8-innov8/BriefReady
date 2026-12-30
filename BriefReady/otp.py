@@ -45,6 +45,9 @@ def _send_email(user, code, purpose):
     if purpose == EmailOTP.PURPOSE_SIGNUP:
         subject = 'Verify your BriefReady email'
         action = 'finish creating your BriefReady account'
+    elif purpose == EmailOTP.PURPOSE_PASSWORD_RESET:
+        subject = 'Reset your BriefReady password'
+        action = 'reset your BriefReady password'
     else:
         subject = 'Your BriefReady sign-in code'
         action = 'sign in to BriefReady'

@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ClockCounterClockwise,
   FloppyDisk,
+  LockKey,
   SignIn,
   SignOut,
   User,
@@ -19,7 +20,13 @@ function getInitials(user) {
     .toUpperCase()
 }
 
-export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
+export default function UserMenu({
+  user,
+  onOpenAuth,
+  onSignOut,
+  onNewBrief,
+  onOpenChangePassword,
+}) {
   const [open, setOpen] = useState(false)
   const menuRef = useRef(null)
 
@@ -117,9 +124,21 @@ export default function UserMenu({ user, onOpenAuth, onSignOut, onNewBrief }) {
                 role="menuitem"
                 onClick={() => {
                   setOpen(false)
-                  onSignOut()
+                  onOpenChangePassword?.()
                 }}
                 className="mt-2 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold text-muted transition hover:bg-soft hover:text-strong"
+              >
+                <LockKey size={16} />
+                Change password
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  onSignOut()
+                }}
+                className="mt-1 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold text-muted transition hover:bg-soft hover:text-strong"
               >
                 <SignOut size={16} />
                 Sign out

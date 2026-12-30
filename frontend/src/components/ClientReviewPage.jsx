@@ -1,29 +1,89 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowClockwise,
-  ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle,
+  Clock,
   FileText,
   ListChecks,
   LockKey,
+  Prohibit,
   Quotes,
-  ShieldCheck,
   Sparkle,
   WarningCircle,
 } from '@phosphor-icons/react'
 import { getClientReviewLink, submitClientReview } from '../api'
-import { MAX_CLIENT_ANSWER_CHARS, MAX_CLIENT_NOTE_CHARS } from '../constants'
-import { priorityStyles } from '../data/samples'
+import { MAX_CLIENT_NOTE_CHARS } from '../constants'
 import { getDraftBriefRows, isPendingValue } from '../draftBrief'
 import { ClientReviewSummary } from './ClientReviewSummary'
 
-const STEPS = [
-  { id: 'questions', label: 'Answer questions' },
-  { id: 'scope', label: 'Confirm the scope' },
-  { id: 'signoff', label: 'Sign off' },
+const DECISIONS = [
+  {
+    value: 'approved',
+    label: 'Approve',
+    description: 'The final scope is correct and work can proceed.',
+    icon: CheckCircle,
+    selected: 'border-confirmed/45 bg-confirmed-bg/55',
+    hover: 'hover:border-confirmed/30',
+    accent: 'accent-[var(--color-confirmed)]',
+    iconTone: 'text-confirmed',
+  },
+  {
+    value: 'changes_requested',
+    label: 'Request changes',
+    description: 'Some details need correction before approval.',
+    icon: WarningCircle,
+    selected: 'border-unclear/45 bg-unclear-bg/55',
+    hover: 'hover:border-unclear/30',
+    accent: 'accent-[var(--color-unclear)]',
+    iconTone: 'text-unclear',
+  },
+  {
+    value: 'rejected',
+    label: 'Reject',
+    description: 'The scope is not approved and should not proceed.',
+    icon: Prohibit,
+    selected: 'border-missing/45 bg-missing-bg/55',
+    hover: 'hover:border-missing/30',
+    accent: 'accent-[var(--color-missing)]',
+    iconTone: 'text-missing',
+  },
 ]
+
+const DECISION_VALUES = new Set(DECISIONS.map((item) => item.value))
+
+function getStatusMeta(status) {
+  if (status === 'approved') {
+    return {
+      label: 'Approved',
+      tone: 'border-confirmed/25 bg-confirmed-bg text-confirmed',
+      icon: CheckCircle,
+      iconTone: 'text-confirmed',
+    }
+  }
+  if (status === 'rejected') {
+    return {
+      label: 'Rejected',
+      tone: 'border-missing/25 bg-missing-bg text-missing',
+      icon: Prohibit,
+      iconTone: 'text-missing',
+    }
+  }
+  if (status === 'cancelled') {
+    return {
+      label: 'Request cancelled',
+      tone: 'border-line bg-soft text-muted',
+      icon: Prohibit,
+      iconTone: 'text-muted',
+    }
+  }
+  return {
+    label: 'Changes requested',
+    tone: 'border-unclear/25 bg-unclear-bg text-unclear',
+    icon: WarningCircle,
+    iconTone: 'text-unclear',
+  }
+}
 
 function draftKey(token) {
   return `briefready_client_review_${token}`
@@ -91,17 +151,9 @@ export default function ClientReviewPage({ token }) {
   const [review, setReview] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [step, setStep] = useState(0)
-  const [answers, setAnswers] = useState(() => {
-    const value = initialDraft.answers
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-  })
   const [scopeConfirmed, setScopeConfirmed] = useState(Boolean(initialDraft.scopeConfirmed))
-  const [scopeChanges, setScopeChanges] = useState(
-    typeof initialDraft.scopeChanges === 'string' ? initialDraft.scopeChanges : '',
-  )
   const [decision, setDecision] = useState(
-    initialDraft.decision === 'changes_requested' ? 'changes_requested' : 'approved',
+    DECISION_VALUES.has(initialDraft.decision) ? initialDraft.decision : 'approved',
   )
   const [clientName, setClientName] = useState(
     typeof initialDraft.clientName === 'string' ? initialDraft.clientName : '',
@@ -129,8 +181,8 @@ export default function ClientReviewPage({ token }) {
         if (!active) return
         setError(
           requestError?.status === 404
-            ? 'This client review link is invalid or no longer available.'
-            : requestError?.message || 'Could not load this client review. Please try again.',
+            ? 'This final approval link is invalid or no longer available.'
+            : requestError?.message || 'Could not load this final approval. Please try again.',
         )
       })
       .finally(() => {
@@ -144,7 +196,7 @@ export default function ClientReviewPage({ token }) {
   useEffect(() => {
     const previousTitle = document.title
     const projectName = review?.projectName || 'Client review'
-    document.title = `${projectName} · Client review · BriefReady`
+    document.title = `${projectName} · Final approval · BriefReady`
     let robots = document.querySelector('meta[name="robots"]')
     const createdRobots = !robots
     if (!robots) {
@@ -165,35 +217,15 @@ export default function ClientReviewPage({ token }) {
   useEffect(() => {
     if (!review || review.status !== 'pending') return
     writeReviewDraft(token, {
-      answers,
       scopeConfirmed,
-      scopeChanges,
       decision,
       clientName,
       clientCompany,
       message,
     })
-  }, [
-    token,
-    review,
-    answers,
-    scopeConfirmed,
-    scopeChanges,
-    decision,
-    clientName,
-    clientCompany,
-    message,
-  ])
+  }, [token, review, scopeConfirmed, decision, clientName, clientCompany, message])
 
   const analysis = review?.analysis && typeof review.analysis === 'object' ? review.analysis : {}
-  const questions = useMemo(
-    () => (Array.isArray(analysis.client_questions) ? analysis.client_questions : []),
-    [analysis],
-  )
-  const confirmed = useMemo(
-    () => (Array.isArray(analysis.confirmed_requirements) ? analysis.confirmed_requirements : []),
-    [analysis],
-  )
   const unclear = useMemo(
     () => (Array.isArray(analysis.unclear_items) ? analysis.unclear_items : []),
     [analysis],
@@ -205,6 +237,14 @@ export default function ClientReviewPage({ token }) {
         : [],
     [analysis],
   )
+  const checklist = useMemo(
+    () =>
+      (Array.isArray(analysis.deliverables_checklist)
+        ? analysis.deliverables_checklist
+        : []
+      ).filter((item) => String(item?.item || '').trim()),
+    [analysis],
+  )
   const draftRows = useMemo(() => getDraftBriefRows(analysis.draft_brief), [analysis])
   const projectName =
     review?.projectName ||
@@ -212,28 +252,13 @@ export default function ClientReviewPage({ token }) {
     analysis.project_type_detected ||
     'Client review'
 
-  const answeredCount = questions.reduce(
-    (count, _question, index) => count + (String(answers[index] || '').trim() ? 1 : 0),
-    0,
-  )
-
   const summaryText = (() => {
     const goal = analysis.draft_brief?.project_goal
     if (goal && !isPendingValue(goal)) return String(goal).trim()
     const projectType = analysis.project_type_detected
     if (projectType && !isPendingValue(projectType)) return String(projectType).trim()
-    return 'The project owner has shared this scope for your review.'
+    return 'The project owner has shared this final scope for your approval.'
   })()
-
-  function goToStep(nextStep) {
-    setStep(nextStep)
-    setSubmitError('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  function updateAnswer(index, value) {
-    setAnswers((current) => ({ ...current, [index]: value }))
-  }
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -243,8 +268,14 @@ export default function ClientReviewPage({ token }) {
       return
     }
     if (decision === 'approved' && !scopeConfirmed) {
+      setSubmitError('Confirm that the final scope is correct before approving it.')
+      return
+    }
+    if (decision !== 'approved' && !message.trim()) {
       setSubmitError(
-        'Confirm the scope before approving, or choose “Request changes” and add a note.',
+        decision === 'rejected'
+          ? 'Tell the project owner why you are rejecting this scope.'
+          : 'Tell the project owner what needs to change.',
       )
       return
     }
@@ -252,15 +283,12 @@ export default function ClientReviewPage({ token }) {
     setSubmitting(true)
     try {
       const updated = await submitClientReview(token, {
-        answers: questions
-          .map((_, index) => ({ index, answer: String(answers[index] || '').trim() }))
-          .filter((item) => item.answer),
-        scopeConfirmed,
-        scopeChanges: scopeChanges.trim(),
         decision,
+        scopeConfirmed: decision === 'approved' ? scopeConfirmed : false,
+        scopeChanges: '',
+        message: message.trim(),
         clientName: clientName.trim(),
         clientCompany: clientCompany.trim(),
-        message: message.trim(),
       })
       clearReviewDraft(token)
       setReview(updated)
@@ -278,7 +306,7 @@ export default function ClientReviewPage({ token }) {
         }
       }
       setSubmitError(
-        requestError?.message || 'Could not send your review. Please check and try again.',
+        requestError?.message || 'Could not send your decision. Please check and try again.',
       )
     } finally {
       setSubmitting(false)
@@ -293,10 +321,10 @@ export default function ClientReviewPage({ token }) {
             <ArrowClockwise size={22} weight="bold" className="animate-spin" />
           </span>
           <h1 className="mt-5 font-display text-3xl font-semibold tracking-[-0.025em] text-strong sm:text-4xl">
-            Opening your client review…
+            Opening your final review…
           </h1>
           <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
-            Loading the project scope and open questions.
+            Loading the final project scope and deliverables for approval.
           </p>
         </div>
       </ReviewShell>
@@ -314,7 +342,7 @@ export default function ClientReviewPage({ token }) {
             This review could not be opened.
           </h1>
           <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
-            {error || 'The client review link is invalid or no longer available.'}
+            {error || 'The final approval link is invalid or no longer available.'}
           </p>
           <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
             Ask the project owner to share a fresh link.
@@ -325,41 +353,68 @@ export default function ClientReviewPage({ token }) {
   }
 
   if (review.status !== 'pending') {
-    const approved = review.status === 'approved'
+    const meta = getStatusMeta(review.status)
+    const StatusIcon = meta.icon
     return (
       <ReviewShell>
         <div className="space-y-5">
           <div className="rounded-[28px] border border-line bg-surface p-6 soft-shadow sm:p-8">
             <span
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] ${
-                approved
-                  ? 'border-confirmed/25 bg-confirmed-bg text-confirmed'
-                  : 'border-unclear/25 bg-unclear-bg text-unclear'
-              }`}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] ${meta.tone}`}
             >
-              {approved ? (
-                <CheckCircle size={14} weight="fill" />
-              ) : (
-                <WarningCircle size={14} weight="fill" />
-              )}
-              {approved ? 'Approved' : 'Changes requested'}
+              <StatusIcon size={14} weight="fill" />
+              {meta.label}
             </span>
             <h1 className="mt-4 font-display text-3xl font-semibold leading-tight tracking-[-0.025em] text-strong sm:text-4xl">
-              Thank you, {review.response?.clientName || 'there'}.
+              {review.status === 'cancelled'
+                ? 'This approval request was cancelled.'
+                : `Thank you, ${review.response?.clientName || 'there'}.`}
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-6 text-muted">
-              Your review for <span className="font-semibold text-strong">{projectName}</span> has
-              been sent to the project owner.
-              {review.submittedAt ? ` Submitted ${formatSubmittedAt(review.submittedAt)}.` : ''}
+              {review.status === 'cancelled' ? (
+                <>
+                  The project owner cancelled this final approval request for{' '}
+                  <span className="font-semibold text-strong">{projectName}</span>. Ask them to
+                  send a fresh link when you are ready to review again.
+                </>
+              ) : (
+                <>
+                  Your decision for{' '}
+                  <span className="font-semibold text-strong">{projectName}</span> has been
+                  recorded for the project owner.
+                  {review.submittedAt
+                    ? ` Submitted ${formatSubmittedAt(review.submittedAt)}.`
+                    : ''}
+                </>
+              )}
             </p>
-            <ClientReviewSummary review={review} className="mt-6" />
+            {review.status !== 'cancelled' && (
+              <ClientReviewSummary review={review} className="mt-6" />
+            )}
           </div>
         </div>
       </ReviewShell>
     )
   }
 
-  const statusLabel = 'Awaiting your review'
+  const noteLabel =
+    decision === 'approved'
+      ? 'Note to the project owner (optional)'
+      : decision === 'rejected'
+        ? 'Why are you rejecting this scope?'
+        : 'What needs to change?'
+  const notePlaceholder =
+    decision === 'approved'
+      ? 'Anything else the project owner should know?'
+      : decision === 'rejected'
+        ? 'Explain what is wrong with the scope or why it should not proceed…'
+        : 'Tell the project owner what is missing, incorrect, or needs clarification…'
+  const submitLabel =
+    decision === 'approved'
+      ? 'Approve scope'
+      : decision === 'rejected'
+        ? 'Reject scope'
+        : 'Send change request'
 
   return (
     <ReviewShell>
@@ -367,58 +422,19 @@ export default function ClientReviewPage({ token }) {
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-surface/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.15em] text-teal shadow-sm backdrop-blur">
             <Sparkle size={13} weight="fill" />
-            Client review
+            Final client review
           </span>
           <h1 className="mt-4 font-display text-[38px] font-semibold leading-[1.06] tracking-[-0.03em] text-strong sm:text-[48px]">
             {projectName}
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-[15px]">
-            Review what we understood, answer the open questions, and confirm the scope when you are
-            ready.
+            Review the final scope below. Approve it to move forward, request changes, or reject it.
           </p>
         </div>
         <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-xs font-bold text-muted">
           <span className="h-2 w-2 rounded-full bg-unclear" />
-          {statusLabel}
+          Awaiting your decision
         </span>
-      </div>
-
-      <div className="mt-6 grid gap-2 sm:grid-cols-3">
-        {STEPS.map((item, index) => {
-          const active = step === index
-          const complete = index < step
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => goToStep(index)}
-              aria-current={active ? 'step' : undefined}
-              className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${
-                active
-                  ? 'border-teal/45 bg-teal-tint text-strong shadow-sm'
-                  : 'border-line bg-surface/85 text-muted hover:border-teal/35 hover:text-strong'
-              }`}
-            >
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                  complete
-                    ? 'bg-confirmed-bg text-confirmed'
-                    : active
-                      ? 'bg-teal-solid text-white'
-                      : 'bg-soft text-muted'
-                }`}
-              >
-                {complete ? <Check size={14} weight="bold" /> : index + 1}
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted">
-                  Step {index + 1}
-                </span>
-                <span className="block truncate text-sm font-bold">{item.label}</span>
-              </span>
-            </button>
-          )
-        })}
       </div>
 
       <div className="mt-5 overflow-hidden rounded-[28px] border border-line bg-surface soft-shadow">
@@ -430,379 +446,211 @@ export default function ClientReviewPage({ token }) {
           <p className="mt-1.5 text-sm leading-6 text-muted">{summaryText}</p>
         </div>
 
-        {step === 0 && (
-          <div className="p-5 sm:p-6">
+        <div className="space-y-6 p-5 sm:p-6">
+          <div>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="font-display text-[26px] font-semibold leading-tight text-strong">
-                  A few questions
+                  Final scope
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-muted">
-                  Pick an answer or write your own — short is fine.
+                  This is the brief and deliverables the project owner is asking you to approve.
                 </p>
               </div>
               <span className="rounded-full bg-soft px-3 py-1.5 text-xs font-bold text-muted">
-                {answeredCount} of {questions.length} answered
+                {unclear.length + missing.length} open item
+                {unclear.length + missing.length === 1 ? '' : 's'}
               </span>
             </div>
 
-            {questions.length === 0 ? (
-              <div className="mt-5 rounded-2xl border border-line bg-paper/70 p-4 text-sm leading-6 text-muted">
-                There are no open questions for this review. Continue to confirm the scope.
-              </div>
-            ) : (
-              <div className="mt-5 space-y-3">
-                {questions.map((question, index) => {
-                  const answer = answers[index] || ''
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+              {draftRows.map((row) => (
+                <div
+                  key={row.label}
+                  className={`rounded-xl border px-4 py-3 ${
+                    row.pending
+                      ? 'border-unclear/20 bg-unclear-bg/45'
+                      : 'border-line bg-paper/60'
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+                    {row.label}
+                  </p>
+                  <p
+                    className={`mt-1 text-sm leading-6 ${
+                      row.pending ? 'font-semibold text-unclear' : 'font-medium text-ink'
+                    }`}
+                  >
+                    {row.value}
+                    {row.pending && (
+                      <span className="ml-2 rounded-full bg-unclear-bg px-2 py-0.5 text-[10px] font-bold text-unclear">
+                        To be confirmed
+                      </span>
+                    )}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="flex items-center gap-2 font-display text-[22px] font-semibold leading-tight text-strong">
+              <ListChecks size={20} className="text-teal" weight="duotone" />
+              Deliverables checklist
+            </h3>
+            {checklist.length > 0 ? (
+              <ul className="mt-3 space-y-2">
+                {checklist.map((item, index) => {
+                  const pending = String(item.status || '').trim().toLowerCase() !== 'confirmed'
                   return (
-                    <article
-                      key={`${question.question}-${index}`}
-                      className={`rounded-2xl border p-4 transition ${
-                        answer.trim()
-                          ? 'border-confirmed/25 bg-confirmed-bg/35'
-                          : 'border-line bg-paper/60'
-                      }`}
+                    <li
+                      key={`${item.item}-${index}`}
+                      className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3 text-sm leading-6 text-ink"
                     >
-                      <div className="flex items-start gap-3">
-                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-white">
-                          {index + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority] || priorityStyles.Medium}`}
-                            >
-                              {question.priority}
-                            </span>
-                            {question.resolves && (
-                              <span className="text-[11px] font-medium text-muted">
-                                Resolves: {question.resolves}
-                              </span>
-                            )}
-                          </div>
-                          <label
-                            htmlFor={`client-answer-${index}`}
-                            className="mt-1.5 block text-sm font-semibold leading-6 text-strong"
-                          >
-                            {question.question}
-                          </label>
-                          <textarea
-                            id={`client-answer-${index}`}
-                            value={answer}
-                            maxLength={MAX_CLIENT_ANSWER_CHARS}
-                            onChange={(event) => updateAnswer(index, event.target.value)}
-                            rows={3}
-                            placeholder="Your answer"
-                            className="mt-2.5 w-full resize-y rounded-xl border border-line bg-surface p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:ring-2 focus:ring-teal/15"
-                          />
-                        </div>
-                      </div>
-                    </article>
+                      <span
+                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                          pending
+                            ? 'border-dashed border-unclear/60 bg-unclear-bg text-unclear'
+                            : 'border-confirmed bg-confirmed-bg text-confirmed'
+                        }`}
+                      >
+                        {pending ? '?' : <Check size={12} weight="bold" />}
+                      </span>
+                      <span>
+                        {item.item}
+                        {pending && (
+                          <span className="ml-2 whitespace-nowrap text-[11px] font-semibold text-unclear">
+                            [To be confirmed]
+                          </span>
+                        )}
+                      </span>
+                    </li>
                   )
                 })}
-              </div>
+              </ul>
+            ) : (
+              <p className="mt-3 rounded-xl border border-line bg-paper/60 px-4 py-3 text-sm leading-6 text-muted">
+                No deliverables have been listed yet.
+              </p>
             )}
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-              <p className="flex max-w-md items-start gap-2 text-xs leading-5 text-muted">
-                <LockKey size={15} className="mt-0.5 shrink-0 text-teal" />
-                Your answers are kept on this device until you send them.
-              </p>
-              <button
-                type="button"
-                onClick={() => goToStep(1)}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
-              >
-                Next: confirm the scope
-                <ArrowRight size={16} weight="bold" />
-              </button>
-            </div>
           </div>
-        )}
 
-        {step === 1 && (
-          <div className="p-5 sm:p-6">
-            <div>
-              <h2 className="font-display text-[26px] font-semibold leading-tight text-strong">
-                Confirm the scope
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-muted">
-                Check that the confirmed requirements match what you need, and tell us if anything is
-                missing or wrong.
+          {(unclear.length > 0 || missing.length > 0) && (
+            <div className="rounded-2xl border border-unclear/20 bg-unclear-bg/45 p-4">
+              <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-unclear">
+                <Quotes size={15} weight="duotone" />
+                Still to confirm · {unclear.length + missing.length}
               </p>
-            </div>
-
-            <div className="mt-5 space-y-3">
-              <div className="rounded-2xl border border-confirmed/20 bg-confirmed-bg/60 p-4">
-                <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-confirmed">
-                  <span className="h-2 w-2 rounded-full bg-confirmed" />
-                  Confirmed requirements · {confirmed.length}
-                </p>
-                {confirmed.length > 0 ? (
-                  <ul className="space-y-2">
-                    {confirmed.map((item, index) => (
-                      <li
-                        key={`${item.category}-${item.requirement}-${index}`}
-                        className="rounded-xl bg-surface/75 px-3 py-2.5"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-confirmed/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-confirmed">
-                            {item.category}
-                          </span>
-                          <span className="text-sm font-semibold text-strong">
-                            {item.requirement}
-                          </span>
-                        </div>
-                        {item.quote && (
-                          <p className="mt-1 text-xs leading-5 text-muted">“{item.quote}”</p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm leading-6 text-muted">
-                    No explicit requirements could be confirmed yet.
-                  </p>
-                )}
-              </div>
-
-              {unclear.length > 0 && (
-                <div className="rounded-2xl border border-unclear/20 bg-unclear-bg/65 p-4">
-                  <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-unclear">
-                    <span className="h-2 w-2 rounded-full bg-unclear" />
-                    Unclear wording · {unclear.length}
-                  </p>
-                  <ul className="space-y-2">
-                    {unclear.map((item, index) => (
-                      <li
-                        key={`${item.vague_phrase}-${index}`}
-                        className="rounded-xl bg-surface/75 px-3 py-2.5"
-                      >
-                        <p className="text-sm font-semibold text-strong">
-                          “{item.vague_phrase}”
-                        </p>
-                        <p className="mt-1 text-xs leading-5 text-unclear">
-                          {item.why_unclear}
-                        </p>
-                        <p className="mt-1 text-[11px] leading-5 text-muted">
-                          <span className="font-semibold text-missing">Risk:</span>{' '}
-                          {item.project_specific_risk}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {missing.length > 0 && (
-                <div className="rounded-2xl border border-missing/20 bg-missing-bg/65 p-4">
-                  <p className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-missing">
-                    <span className="h-2 w-2 rounded-full bg-missing" />
-                    Still to decide · {missing.length}
-                  </p>
-                  <ul className="space-y-2">
-                    {missing.map((item, index) => (
-                      <li
-                        key={`${item.category}-${item.topic}-${index}`}
-                        className="rounded-xl bg-surface/75 px-3 py-2.5"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-missing/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-missing">
-                            {item.category}
-                          </span>
-                          <span className="text-sm font-semibold text-strong">{item.topic}</span>
-                        </div>
-                        <p className="mt-1 text-xs leading-5 text-ink/75">
-                          {item.why_it_matters}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-
-            <details className="mt-4 rounded-2xl border border-line bg-paper/60 p-4">
-              <summary className="cursor-pointer text-sm font-bold text-strong">
-                View the draft brief
-              </summary>
-              <div className="mt-3 space-y-2">
-                {draftRows.map((row) => (
-                  <div key={row.label} className="rounded-xl border border-line bg-surface px-3 py-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
-                      {row.label}
+              <ul className="mt-3 space-y-2">
+                {unclear.map((item, index) => (
+                  <li
+                    key={`unclear-${item.vague_phrase}-${index}`}
+                    className="rounded-xl bg-surface/75 px-3 py-2.5"
+                  >
+                    <p className="text-sm font-semibold text-strong">
+                      “{item.vague_phrase}”
                     </p>
-                    <p
-                      className={`mt-0.5 text-sm leading-6 ${
-                        row.pending ? 'font-semibold text-unclear' : 'text-ink'
-                      }`}
-                    >
-                      {row.value}
-                    </p>
-                  </div>
+                    <p className="mt-1 text-xs leading-5 text-unclear">{item.why_unclear}</p>
+                  </li>
                 ))}
-              </div>
-            </details>
-
-            <div className="mt-5 space-y-4">
-              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-line bg-paper/60 p-4 transition hover:border-teal/35">
-                <input
-                  type="checkbox"
-                  checked={scopeConfirmed}
-                  onChange={(event) => setScopeConfirmed(event.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-teal)]"
-                />
-                <span>
-                  <span className="block text-sm font-bold text-strong">
-                    The scope above is correct
-                  </span>
-                  <span className="mt-0.5 block text-xs leading-5 text-muted">
-                    If anything is missing or wrong, note it below or choose “Request changes” at
-                    sign-off.
-                  </span>
-                </span>
-              </label>
-
-              <div>
-                <label
-                  htmlFor="client-scope-changes"
-                  className="text-xs font-bold uppercase tracking-[0.13em] text-muted"
-                >
-                  Anything missing or incorrect? <span className="font-medium normal-case">(optional)</span>
-                </label>
-                <textarea
-                  id="client-scope-changes"
-                  value={scopeChanges}
-                  maxLength={MAX_CLIENT_NOTE_CHARS}
-                  onChange={(event) => setScopeChanges(event.target.value)}
-                  rows={4}
-                  placeholder="Add corrections or extra details…"
-                  className="mt-2 w-full resize-y rounded-2xl border border-line bg-paper/70 p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
-                />
-              </div>
+                {missing.map((item, index) => (
+                  <li
+                    key={`missing-${item.category}-${item.topic}-${index}`}
+                    className="rounded-xl bg-surface/75 px-3 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-missing/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-missing">
+                        {item.category}
+                      </span>
+                      <span className="text-sm font-semibold text-strong">{item.topic}</span>
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-ink/75">{item.why_it_matters}</p>
+                  </li>
+                ))}
+              </ul>
             </div>
+          )}
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-              <button
-                type="button"
-                onClick={() => goToStep(0)}
-                className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-bold text-strong transition hover:border-teal/50 hover:text-teal"
-              >
-                <ArrowLeft size={16} weight="bold" />
-                Back
-              </button>
-              <button
-                type="button"
-                onClick={() => goToStep(2)}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
-              >
-                Next: sign off
-                <ArrowRight size={16} weight="bold" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <form onSubmit={handleSubmit} className="p-5 sm:p-6">
+          <form onSubmit={handleSubmit} className="border-t border-line pt-6">
             <div>
               <h2 className="font-display text-[26px] font-semibold leading-tight text-strong">
-                Sign off
+                Your decision
               </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Send your answers and confirm whether the project can move forward.
+                Approve the final scope, request changes, or reject it. This decision is final once
+                sent.
               </p>
-            </div>
-
-            <div className="mt-5 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-line bg-paper/60 p-4">
-                <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.13em] text-muted">
-                  <ListChecks size={15} className="text-teal" />
-                  Questions
-                </p>
-                <p className="mt-1.5 text-sm font-bold text-strong">
-                  {answeredCount} of {questions.length} answered
-                </p>
-              </div>
-              <div className="rounded-2xl border border-line bg-paper/60 p-4">
-                <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.13em] text-muted">
-                  <ShieldCheck size={15} className="text-teal" />
-                  Scope
-                </p>
-                <p className="mt-1.5 text-sm font-bold text-strong">
-                  {scopeConfirmed ? 'Confirmed' : 'Not confirmed yet'}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-line bg-paper/60 p-4">
-                <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.13em] text-muted">
-                  <Quotes size={15} className="text-teal" />
-                  Open items
-                </p>
-                <p className="mt-1.5 text-sm font-bold text-strong">
-                  {unclear.length + missing.length} to discuss
-                </p>
-              </div>
             </div>
 
             <fieldset className="mt-5">
-              <legend className="text-sm font-bold text-strong">Your decision</legend>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <label
-                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${
-                    decision === 'approved'
-                      ? 'border-confirmed/45 bg-confirmed-bg/55'
-                      : 'border-line bg-paper/60 hover:border-confirmed/30'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="client-decision"
-                    value="approved"
-                    checked={decision === 'approved'}
-                    onChange={(event) => setDecision(event.target.value)}
-                    className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-confirmed)]"
-                  />
-                  <span>
-                    <span className="flex items-center gap-1.5 text-sm font-bold text-strong">
-                      <CheckCircle size={16} weight="fill" className="text-confirmed" />
-                      Approve the scope
-                    </span>
-                    <span className="mt-1 block text-xs leading-5 text-muted">
-                      The requirements and scope are correct to proceed.
-                    </span>
-                  </span>
-                </label>
-                <label
-                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${
-                    decision === 'changes_requested'
-                      ? 'border-unclear/45 bg-unclear-bg/55'
-                      : 'border-line bg-paper/60 hover:border-unclear/30'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="client-decision"
-                    value="changes_requested"
-                    checked={decision === 'changes_requested'}
-                    onChange={(event) => setDecision(event.target.value)}
-                    className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-unclear)]"
-                  />
-                  <span>
-                    <span className="flex items-center gap-1.5 text-sm font-bold text-strong">
-                      <WarningCircle size={16} weight="fill" className="text-unclear" />
-                      Request changes
-                    </span>
-                    <span className="mt-1 block text-xs leading-5 text-muted">
-                      Some requirements need clarification or correction first.
-                    </span>
-                  </span>
-                </label>
+              <legend className="sr-only">Choose a decision</legend>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {DECISIONS.map((option) => {
+                  const Icon = option.icon
+                  const selected = decision === option.value
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${
+                        selected
+                          ? option.selected
+                          : `border-line bg-paper/60 ${option.hover}`
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="client-decision"
+                        value={option.value}
+                        checked={selected}
+                        onChange={(event) => {
+                          setDecision(event.target.value)
+                          setSubmitError('')
+                        }}
+                        className={`mt-1 h-4 w-4 shrink-0 ${option.accent}`}
+                      />
+                      <span>
+                        <span className="flex items-center gap-1.5 text-sm font-bold text-strong">
+                          <Icon size={16} weight="fill" className={option.iconTone} />
+                          {option.label}
+                        </span>
+                        <span className="mt-1 block text-xs leading-5 text-muted">
+                          {option.description}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                })}
               </div>
             </fieldset>
 
+            {decision === 'approved' && (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-confirmed/25 bg-confirmed-bg/45 p-4 transition hover:border-confirmed/40">
+                <input
+                  type="checkbox"
+                  checked={scopeConfirmed}
+                  onChange={(event) => {
+                    setScopeConfirmed(event.target.checked)
+                    setSubmitError('')
+                  }}
+                  className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-confirmed)]"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-strong">
+                    I confirm this final scope is correct
+                  </span>
+                  <span className="mt-0.5 block text-xs leading-5 text-muted">
+                    Approving locks this version of the brief as the agreed scope.
+                  </span>
+                </span>
+              </label>
+            )}
+
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="client-name" className="text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                <label
+                  htmlFor="client-name"
+                  className="text-xs font-bold uppercase tracking-[0.13em] text-muted"
+                >
                   Your name <span className="text-missing">*</span>
                 </label>
                 <input
@@ -811,13 +659,19 @@ export default function ClientReviewPage({ token }) {
                   required
                   maxLength={120}
                   value={clientName}
-                  onChange={(event) => setClientName(event.target.value)}
+                  onChange={(event) => {
+                    setClientName(event.target.value)
+                    if (submitError) setSubmitError('')
+                  }}
                   placeholder="Your full name"
                   className="mt-2 w-full rounded-xl border border-line bg-paper/70 px-3.5 py-3 text-sm text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
                 />
               </div>
               <div>
-                <label htmlFor="client-company" className="text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                <label
+                  htmlFor="client-company"
+                  className="text-xs font-bold uppercase tracking-[0.13em] text-muted"
+                >
                   Company <span className="font-medium normal-case">(optional)</span>
                 </label>
                 <input
@@ -833,16 +687,22 @@ export default function ClientReviewPage({ token }) {
             </div>
 
             <div className="mt-4">
-              <label htmlFor="client-message" className="text-xs font-bold uppercase tracking-[0.13em] text-muted">
-                Note to the project owner <span className="font-medium normal-case">(optional)</span>
+              <label
+                htmlFor="client-message"
+                className="text-xs font-bold uppercase tracking-[0.13em] text-muted"
+              >
+                {noteLabel}
               </label>
               <textarea
                 id="client-message"
                 value={message}
                 maxLength={MAX_CLIENT_NOTE_CHARS}
-                onChange={(event) => setMessage(event.target.value)}
+                onChange={(event) => {
+                  setMessage(event.target.value)
+                  if (submitError) setSubmitError('')
+                }}
                 rows={4}
-                placeholder="Anything else the project owner should know?"
+                placeholder={notePlaceholder}
                 className="mt-2 w-full resize-y rounded-2xl border border-line bg-paper/70 p-3.5 text-sm leading-6 text-ink outline-none transition placeholder:text-muted/55 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
               />
             </div>
@@ -858,14 +718,10 @@ export default function ClientReviewPage({ token }) {
             )}
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-              <button
-                type="button"
-                onClick={() => goToStep(1)}
-                className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-bold text-strong transition hover:border-teal/50 hover:text-teal"
-              >
-                <ArrowLeft size={16} weight="bold" />
-                Back
-              </button>
+              <p className="flex max-w-md items-start gap-2 text-xs leading-5 text-muted">
+                <LockKey size={15} className="mt-0.5 shrink-0 text-teal" />
+                Your response is recorded once and sent to the project owner.
+              </p>
               <button
                 type="submit"
                 disabled={submitting}
@@ -873,18 +729,18 @@ export default function ClientReviewPage({ token }) {
               >
                 {submitting ? (
                   <ArrowClockwise size={16} weight="bold" className="animate-spin" />
-                ) : (
+                ) : decision === 'approved' ? (
                   <CheckCircle size={16} weight="fill" />
+                ) : decision === 'rejected' ? (
+                  <Prohibit size={16} weight="bold" />
+                ) : (
+                  <WarningCircle size={16} weight="fill" />
                 )}
-                {submitting
-                  ? 'Sending your review…'
-                  : decision === 'approved'
-                    ? 'Approve & send review'
-                    : 'Send change request'}
+                {submitting ? 'Sending your decision…' : submitLabel}
               </button>
             </div>
           </form>
-        )}
+        </div>
       </div>
     </ReviewShell>
   )

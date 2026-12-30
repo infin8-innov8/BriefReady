@@ -107,6 +107,46 @@ export async function refreshCurrentUser() {
   }
 }
 
+export async function changePasswordAccount({
+  currentPassword,
+  newPassword,
+  confirmPassword,
+}) {
+  return apiFetch('/api/auth/change-password/', {
+    method: 'POST',
+    body: {
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_password: confirmPassword,
+    },
+  })
+}
+
+export async function requestPasswordReset({ email }) {
+  return apiFetch('/api/auth/forgot-password/', {
+    method: 'POST',
+    auth: false,
+    body: { email },
+  })
+}
+
+export async function resetPasswordWithOtp({
+  email,
+  code,
+  newPassword,
+  confirmPassword,
+}) {
+  return apiFetch('/api/auth/reset-password/', {
+    method: 'POST',
+    body: {
+      email,
+      code,
+      new_password: newPassword,
+      confirm_password: confirmPassword,
+    },
+  })
+}
+
 export async function signOutAccount() {
   try {
     if (getAuthToken()) await apiFetch('/api/auth/logout/', { method: 'POST' })

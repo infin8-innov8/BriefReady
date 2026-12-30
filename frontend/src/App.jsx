@@ -35,6 +35,7 @@ import {
 } from './components/Doodles'
 import InteractiveDemo from './components/InteractiveDemo'
 import AuthDialog from './components/AuthDialog'
+import ChangePasswordDialog from './components/ChangePasswordDialog'
 import ClientReviewPage from './components/ClientReviewPage'
 import ReviewPage from './components/ReviewPage'
 import StartPage from './components/StartPage'
@@ -227,6 +228,8 @@ function App() {
   const [chatsVersion, setChatsVersion] = useState(0)
   const [user, setUser] = useState(() => loadUser())
   const [authMode, setAuthMode] = useState(null)
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false)
+  const [signOutNotice, setSignOutNotice] = useState('')
   const syncQueueRef = useRef(Promise.resolve())
   const hasLocalActivityRef = useRef(false)
   const saveVersionRef = useRef(0)
@@ -301,7 +304,14 @@ function App() {
   const handleAuthenticated = useCallback((account) => {
     setUser(account)
     setAuthMode(null)
+    setSignOutNotice('')
   }, [])
+
+  useEffect(() => {
+    if (!signOutNotice) return undefined
+    const timer = window.setTimeout(() => setSignOutNotice(''), 4500)
+    return () => window.clearTimeout(timer)
+  }, [signOutNotice])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16)
@@ -541,6 +551,21 @@ function App() {
     setProjectNameIsAuto(Boolean(isAuto) || !cleaned.trim())
   }
 
+  function handleChatTrashed(trashedSessionId) {
+    if (!trashedSessionId || trashedSessionId !== sessionId) return
+    hasLocalActivityRef.current = true
+    saveVersionRef.current += 1
+    removeReviewSessionId()
+    setSessionId('')
+    setMessages([])
+    setChatName('')
+    setProjectNameIsAuto(true)
+    setAnalysisRecord(null)
+    setSessionError('')
+    setAutosaveError('')
+    setAutosaveStatus('idle')
+  }
+
   function handleStartNew() {
     flushCurrentChat()
     hasLocalActivityRef.current = true
@@ -577,7 +602,10 @@ function App() {
     signOutAccount()
     clearUser()
     setUser(null)
+    setMenuOpen(false)
+    setSignOutNotice('You’ve been signed out.')
   }
+
 
   const isClientReview = typeof route === 'object' && route?.name === 'clientReview'
 
@@ -660,6 +688,7 @@ function App() {
                   onOpenAuth={openAuth}
                   onSignOut={handleSignOut}
                   onNewBrief={handleStartNew}
+                  onOpenChangePassword={() => setPasswordDialogOpen(true)}
                 />
                 <button
                   type="button"
@@ -707,6 +736,7 @@ function App() {
             onGoHome={() => goTo('/')}
             onReviewRequest={handleReviewRequest}
             onOpenChat={handleOpenChat}
+            onChatTrashed={handleChatTrashed}
           />
         ) : route === 'review' ? (
           <ReviewPage
@@ -1622,6 +1652,33 @@ function App() {
           onClose={() => setAuthMode(null)}
           onAuthenticated={handleAuthenticated}
         />
+      )}
+
+      <ChangePasswordDialog
+        open={passwordDialogOpen}
+        onClose={() => setPasswordDialogOpen(false)}
+        user={user}
+      />
+
+      {signOutNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-[110] flex w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-2xl border border-confirmed/25 bg-surface px-4 py-3 text-sm font-semibold text-strong shadow-[0_24px_60px_-20px_rgba(16,38,61,0.45)]"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-confirmed-bg text-confirmed">
+            <CheckCircle size={19} weight="fill" />
+          </span>
+          <p className="min-w-0 flex-1 leading-5">{signOutNotice}</p>
+          <button
+            type="button"
+            onClick={() => setSignOutNotice('')}
+            aria-label="Dismiss sign out message"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-soft hover:text-strong"
+          >
+            <X size={15} weight="bold" />
+          </button>
+        </div>
       )}
     </div>
   )

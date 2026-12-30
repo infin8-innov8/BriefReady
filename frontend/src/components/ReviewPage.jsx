@@ -4,18 +4,22 @@ import {
   ArrowRight,
   CaretDown,
   Check,
+  CheckCircle,
+  Clock,
   Copy,
   DownloadSimple,
   LockKey,
   PencilSimple,
   Plus,
+  Prohibit,
   ShareNetwork,
   ShieldCheck,
   Sparkle,
   WarningCircle,
   X,
+  XCircle,
 } from '@phosphor-icons/react'
-import { analyzeClientRequest } from '../api'
+import { analyzeClientRequest, getClientReviewStatus } from '../api'
 import { writeClipboardText } from '../clipboard'
 import { MAX_CHAT_NAME_CHARS, MAX_REQUEST_CHARS } from '../constants'
 import { priorityStyles } from '../data/samples'
@@ -269,6 +273,7 @@ export default function ReviewPage({
   const hasMessages = safeMessages.length > 0 && combinedText.length > 0
   const analysis = analysisRecord?.analysis ?? null
   const analysisMatches = Boolean(analysis) && analysisRecord?.text === combinedText
+  const hasResult = Boolean(analysis)
 
   const [loading, setLoading] = useState(Boolean(hasMessages) && !analysisMatches)
   const [error, setError] = useState('')
@@ -284,6 +289,7 @@ export default function ReviewPage({
   const [exportingFormat, setExportingFormat] = useState(null)
   const [exportError, setExportError] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
+  const [approvalStatus, setApprovalStatus] = useState(null)
   const exportMenuRef = useRef(null)
   const messagesScrollRef = useRef(null)
 
@@ -305,6 +311,47 @@ export default function ReviewPage({
     setActiveQuote(null)
     setCopiedTarget(null)
   }, [combinedText])
+
+  useEffect(() => {
+    if (!hasResult || !sessionId) {
+      setApprovalStatus(null)
+      return undefined
+    }
+    let active = true
+    async function loadApprovalStatus() {
+      try {
+        const latest = await getClientReviewStatus(sessionId)
+        if (active) setApprovalStatus(latest?.status || null)
+      } catch {
+        // A status lookup failure should never interrupt the review workspace.
+      }
+    }
+    loadApprovalStatus()
+    function handleVisibility() {
+      if (document.visibilityState !== 'hidden') loadApprovalStatus()
+    }
+    window.addEventListener('focus', loadApprovalStatus)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      active = false
+      window.removeEventListener('focus', loadApprovalStatus)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [hasResult, sessionId])
+
+  useEffect(() => {
+    if (!hasResult || !sessionId || approvalStatus !== 'pending') return undefined
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState === 'hidden') return
+      try {
+        const latest = await getClientReviewStatus(sessionId)
+        setApprovalStatus(latest?.status || null)
+      } catch {
+        // Keep the last known status until the next poll or focus.
+      }
+    }, 25000)
+    return () => window.clearInterval(timer)
+  }, [hasResult, sessionId, approvalStatus])
 
   useEffect(() => {
     setSelectedQuestions(new Set())
@@ -456,11 +503,66 @@ export default function ReviewPage({
     setShowAddMessage(false)
   }
 
+  const approvalButton = (() => {
+    if (approvalStatus === 'approved') {
+      return {
+        label: 'Approved',
+        title: 'Client approved this scope. Open to view details or export the approved brief.',
+        Icon: CheckCircle,
+        iconWeight: 'fill',
+        tone: 'border border-confirmed/30 bg-confirmed-bg text-confirmed hover:border-confirmed/60',
+      }
+    }
+    if (approvalStatus === 'changes_requested') {
+      return {
+        label: 'Changes requested',
+        title: 'Client requested changes. Open to review their feedback.',
+        Icon: WarningCircle,
+        iconWeight: 'fill',
+        tone: 'border border-unclear/30 bg-unclear-bg text-unclear hover:border-unclear/60',
+      }
+    }
+    if (approvalStatus === 'rejected') {
+      return {
+        label: 'Rejected',
+        title: 'Client rejected this scope. Open to review their feedback.',
+        Icon: XCircle,
+        iconWeight: 'fill',
+        tone: 'border border-missing/30 bg-missing-bg text-missing hover:border-missing/60',
+      }
+    }
+    if (approvalStatus === 'cancelled') {
+      return {
+        label: 'Request cancelled',
+        title: 'You cancelled this approval request. Open to create a new request.',
+        Icon: Prohibit,
+        iconWeight: 'bold',
+        tone: 'border border-line bg-soft text-muted hover:border-strong/30',
+      }
+    }
+    if (approvalStatus === 'pending') {
+      return {
+        label: 'Approval pending',
+        title: 'Waiting for your client to respond. Open to view or copy the approval link.',
+        Icon: Clock,
+        iconWeight: 'bold',
+        tone: 'border border-unclear/30 bg-unclear-bg text-unclear hover:border-unclear/60',
+      }
+    }
+    return {
+      label: 'Request final approval',
+      title: 'Send this final scope to your client for approval',
+      Icon: ShareNetwork,
+      iconWeight: 'bold',
+      tone: 'bg-teal-solid text-white hover:bg-teal',
+    }
+  })()
+
   const isUpdating = Boolean(analysis) && loading
   const showInitialLoading = !analysis && loading
   const showBlockingError = !analysis && Boolean(error) && !loading
   const showStaleError = Boolean(analysis) && Boolean(error) && !loading
-  const hasResult = Boolean(analysis)
+  const ApprovalIcon = approvalButton.Icon
 
   if (!sessionReady) {
     return (
@@ -561,13 +663,13 @@ export default function ReviewPage({
                 disabled={isUpdating}
                 title={
                   isUpdating
-                    ? 'Wait for the updated review before sharing this link.'
-                    : 'Create a review link for your client'
+                    ? 'Wait for the updated review before updating the approval status.'
+                    : approvalButton.title
                 }
-                className="inline-flex items-center gap-1.5 rounded-full bg-teal-solid px-3.5 py-2 text-xs font-bold text-white transition hover:bg-teal disabled:cursor-not-allowed disabled:opacity-60"
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${approvalButton.tone}`}
               >
-                <ShareNetwork size={14} weight="bold" />
-                Share with client
+                <ApprovalIcon size={14} weight={approvalButton.iconWeight} />
+                {approvalButton.label}
               </button>
             )}
             <span
@@ -1283,10 +1385,17 @@ export default function ReviewPage({
       {hasResult && (
         <ShareReviewDialog
           open={shareOpen}
-          onClose={() => setShareOpen(false)}
+          onClose={() => {
+            setShareOpen(false)
+            // Refresh status when the dialog closes in case the client responded.
+            getClientReviewStatus(sessionId)
+              .then((latest) => setApprovalStatus(latest?.status || null))
+              .catch(() => {})
+          }}
           sessionId={sessionId}
           projectName={projectTitle}
           analysis={analysis}
+          onReviewChange={(nextReview) => setApprovalStatus(nextReview?.status || null)}
         />
       )}
     </section>

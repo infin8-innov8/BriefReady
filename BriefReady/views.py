@@ -18,13 +18,14 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from kombu.exceptions import OperationalError as KombuOperationalError
 
 from .celery import app as celery_app
-from .emails import send_welcome_email
+from .emails import send_client_review_status_email, send_welcome_email
 from .models import (
     AuthToken,
     ClientReviewLink,
     EmailOTP,
     SavedAnalysis,
     SavedRequest,
+    generate_client_review_token,
     hash_token,
 )
 from .otp import (
@@ -107,6 +108,7 @@ def _serialize_chat(item):
         'analysisText': item.analysis_text or '',
         'messageCount': len(messages),
         'hasAnalysis': bool(analysis),
+        'deletedAt': item.deleted_at.isoformat() if item.deleted_at else None,
         'savedAt': item.created_at.isoformat(),
         'createdAt': item.created_at.isoformat(),
         'updatedAt': item.updated_at.isoformat(),
@@ -355,6 +357,7 @@ def resend_otp(request):
     if not isinstance(email, str) or purpose not in (
         EmailOTP.PURPOSE_SIGNUP,
         EmailOTP.PURPOSE_LOGIN,
+        EmailOTP.PURPOSE_PASSWORD_RESET,
     ):
         return _error('Invalid verification request.', 400)
     email = email.strip().lower()
@@ -375,6 +378,12 @@ def resend_otp(request):
     if purpose == EmailOTP.PURPOSE_LOGIN and not user.is_active:
         logger.info('OTP resend rejected reason=account_inactive user_id=%s purpose=login', user.id)
         return _error('This account is not verified. Create an account first.', 409)
+    if purpose == EmailOTP.PURPOSE_PASSWORD_RESET and not user.is_active:
+        logger.info(
+            'OTP resend rejected reason=account_inactive user_id=%s purpose=password_reset',
+            user.id,
+        )
+        return _error('No pending verification was found for this email.', 400)
 
     logger.info('OTP resend issuing user_id=%s purpose=%s', user.id, purpose)
     try:
@@ -390,6 +399,154 @@ def me(request):
     if error_response:
         return error_response
     return _json_response({'user': _serialize_user(user)})
+
+
+@csrf_exempt
+@require_POST
+def change_password(request):
+    current_token, user = _resolve_auth(request)
+    if user is None:
+        return _error('Sign in to continue.', 401)
+
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+
+    current_password = payload.get('current_password')
+    new_password = payload.get('new_password')
+    confirm_password = payload.get('confirm_password')
+
+    if not isinstance(current_password, str) or not current_password:
+        return _error('Enter your current password.', 400)
+    if not isinstance(new_password, str) or len(new_password) < 6:
+        return _error('New password must be at least 6 characters.', 400)
+    if confirm_password is not None and confirm_password != new_password:
+        return _error('New passwords do not match.', 400)
+    if not user.check_password(current_password):
+        logger.warning('Password change rejected reason=invalid_current_password user_id=%s', user.id)
+        return _error('Current password is incorrect.', 400)
+    if current_password == new_password:
+        return _error('Choose a new password that is different from your current one.', 400)
+
+    try:
+        validate_password(new_password, user=user)
+    except ValidationError as exc:
+        return _error(' '.join(exc.messages), 400)
+
+    user.set_password(new_password)
+    user.save(update_fields=['password'])
+    AuthToken.objects.filter(user=user).exclude(pk=current_token.pk).delete()
+    logger.info('Password changed user_id=%s other_tokens_revoked=true', user.id)
+    return _json_response({'ok': True, 'message': 'Your password has been updated.'})
+
+
+@csrf_exempt
+@require_POST
+def request_password_reset(request):
+    logger.info('Password reset request received')
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+
+    email = payload.get('email')
+    if not isinstance(email, str):
+        return _error('Enter a valid email address.', 400)
+    email = email.strip().lower()
+    try:
+        validate_email(email)
+    except ValidationError:
+        return _error('Enter a valid email address.', 400)
+
+    user = User.objects.filter(email__iexact=email, is_active=True).first() or User.objects.filter(
+        username__iexact=email, is_active=True
+    ).first()
+    if user is None:
+        logger.info('Password reset requested reason=no_active_account')
+        return _otp_challenge_response(email, EmailOTP.PURPOSE_PASSWORD_RESET)
+
+    try:
+        issue_otp(user, EmailOTP.PURPOSE_PASSWORD_RESET)
+    except (OTPRateLimited, OTPDeliveryError) as exc:
+        return _otp_error_response(exc)
+    return _otp_challenge_response(email, EmailOTP.PURPOSE_PASSWORD_RESET)
+
+
+@csrf_exempt
+@require_POST
+def reset_password_with_otp(request):
+    logger.info('Password reset submission received')
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+
+    email = payload.get('email')
+    code = payload.get('code')
+    new_password = payload.get('new_password')
+    confirm_password = payload.get('confirm_password')
+
+    if not isinstance(email, str):
+        return _error('Enter a valid email address.', 400)
+    email = email.strip().lower()
+    try:
+        validate_email(email)
+    except ValidationError:
+        return _error('Enter a valid email address.', 400)
+    if not isinstance(code, str):
+        return _error('Enter the 6-digit verification code.', 400)
+    code = code.strip().replace(' ', '')
+    if len(code) != 6 or not code.isdigit():
+        return _error('Enter the 6-digit verification code.', 400)
+    if not isinstance(new_password, str) or len(new_password) < 6:
+        return _error('New password must be at least 6 characters.', 400)
+    if confirm_password is not None and confirm_password != new_password:
+        return _error('New passwords do not match.', 400)
+
+    user = User.objects.filter(email__iexact=email, is_active=True).first() or User.objects.filter(
+        username__iexact=email, is_active=True
+    ).first()
+    if user is None:
+        logger.info('Password reset rejected reason=no_active_account')
+        return _error('Incorrect or expired verification code.', 400)
+
+    if user.check_password(new_password):
+        return _error('Choose a new password that is different from your current one.', 400)
+    try:
+        validate_password(new_password, user=user)
+    except ValidationError as exc:
+        return _error(' '.join(exc.messages), 400)
+
+    try:
+        verify_otp(user, EmailOTP.PURPOSE_PASSWORD_RESET, code)
+    except OTPVerificationError as exc:
+        return _error(str(exc), 400)
+
+    current_token, current_user = _resolve_auth(request)
+    preserve_current_session = bool(
+        current_token is not None and current_user is not None and current_user.pk == user.pk
+    )
+
+    user.set_password(new_password)
+    user.save(update_fields=['password'])
+    tokens = AuthToken.objects.filter(user=user)
+    if preserve_current_session:
+        tokens = tokens.exclude(pk=current_token.pk)
+    tokens.delete()
+    EmailOTP.objects.filter(user=user).delete()
+    logger.info(
+        'Password reset completed user_id=%s current_session_preserved=%s tokens_revoked=true',
+        user.id,
+        preserve_current_session,
+    )
+    return _json_response(
+        {
+            'ok': True,
+            'message': (
+                'Your password has been reset.'
+                if preserve_current_session
+                else 'Your password has been reset. Sign in with your new password.'
+            ),
+        }
+    )
 
 
 @csrf_exempt
@@ -441,7 +598,9 @@ def saved_analyses(request):
         return error_response
 
     if request.method == 'GET':
-        items = list(SavedAnalysis.objects.filter(user=user).order_by('-updated_at')[:50])
+        items = list(
+            SavedAnalysis.objects.filter(user=user, deleted_at__isnull=True).order_by('-updated_at')[:50]
+        )
         logger.info('Saved analyses listed user_id=%s count=%s', user.id, len(items))
         return _json_response({'results': [_serialize_chat(item) for item in items]})
 
@@ -495,8 +654,24 @@ def chats(request):
     user, error_response = _auth_required(request)
     if error_response:
         return error_response
-    items = list(SavedAnalysis.objects.filter(user=user).order_by('-updated_at')[:50])
+    items = list(
+        SavedAnalysis.objects.filter(user=user, deleted_at__isnull=True).order_by('-updated_at')[:50]
+    )
     logger.info('Chats listed user_id=%s count=%s', user.id, len(items))
+    return _json_response({'results': [_serialize_chat(item) for item in items]})
+
+
+@require_GET
+def trashed_chats(request):
+    user, error_response = _auth_required(request)
+    if error_response:
+        return error_response
+    items = list(
+        SavedAnalysis.objects.filter(user=user, deleted_at__isnull=False).order_by(
+            '-deleted_at', '-updated_at'
+        )[:50]
+    )
+    logger.info('Trashed chats listed user_id=%s count=%s', user.id, len(items))
     return _json_response({'results': [_serialize_chat(item) for item in items]})
 
 
@@ -508,15 +683,40 @@ def chat_detail(request, session_id):
         return error_response
 
     if request.method == 'GET':
-        item = SavedAnalysis.objects.filter(user=user, session_id=session_id).first()
+        item = SavedAnalysis.objects.filter(
+            user=user, session_id=session_id, deleted_at__isnull=True
+        ).first()
         if item is None:
             return _error('This chat does not exist.', 404)
         return _json_response({'chat': _serialize_chat(item)})
 
     if request.method == 'DELETE':
-        deleted, _ = SavedAnalysis.objects.filter(user=user, session_id=session_id).delete()
-        logger.info('Chat deleted user_id=%s session_id=%s deleted=%s', user.id, session_id, deleted)
-        return _json_response({'ok': True})
+        item = SavedAnalysis.objects.filter(user=user, session_id=session_id).first()
+        if item is None:
+            return _error('This chat does not exist.', 404)
+        permanent = request.GET.get('permanent', '').strip().lower() in {'1', 'true', 'yes'}
+        if permanent:
+            deleted, _ = SavedAnalysis.objects.filter(user=user, session_id=session_id).delete()
+            logger.info(
+                'Chat permanently deleted user_id=%s session_id=%s deleted=%s',
+                user.id,
+                session_id,
+                deleted,
+            )
+        else:
+            if item.deleted_at is None:
+                item.deleted_at = timezone.now()
+                item.save(update_fields=['deleted_at', 'updated_at'])
+            logger.info('Chat moved to trash user_id=%s session_id=%s', user.id, session_id)
+        try:
+            delete_session_state(session_id)
+        except ReviewSessionError:
+            logger.warning('Could not clear temporary state for deleted chat session_id=%s', session_id)
+        return _json_response({'ok': True, 'permanent': permanent})
+
+    existing = SavedAnalysis.objects.filter(user=user, session_id=session_id).first()
+    if existing is not None and existing.deleted_at is not None:
+        return _error('This chat is in the trash. Restore it before saving changes.', 409)
 
     payload, error_response = _parse_json_body(request)
     if error_response:
@@ -570,6 +770,23 @@ def chat_detail(request, session_id):
         bool(state['analysis']),
     )
     return _json_response({'chat': _serialize_chat(item)}, status=201 if created else 200)
+
+
+@csrf_exempt
+@require_POST
+def restore_chat(request, session_id):
+    user, error_response = _auth_required(request)
+    if error_response:
+        return error_response
+    item = SavedAnalysis.objects.filter(
+        user=user, session_id=session_id, deleted_at__isnull=False
+    ).first()
+    if item is None:
+        return _error('This chat is not in the trash.', 404)
+    item.deleted_at = None
+    item.save(update_fields=['deleted_at', 'updated_at'])
+    logger.info('Chat restored user_id=%s session_id=%s', user.id, session_id)
+    return _json_response({'chat': _serialize_chat(item)})
 
 
 # ---------------------------------------------------------------------------
@@ -676,6 +893,18 @@ def _clean_client_multiline(value, label, limit):
 
 def _serialize_client_review(link):
     is_submitted = link.status != ClientReviewLink.STATUS_PENDING
+    history = []
+    if isinstance(link.history, list):
+        for entry in link.history:
+            if not isinstance(entry, dict):
+                continue
+            history.append(
+                {
+                    'projectName': str(entry.get('projectName') or ''),
+                    'status': str(entry.get('status') or ''),
+                    'submittedAt': entry.get('submittedAt') or None,
+                }
+            )
     return {
         'token': link.token,
         'path': f'/review/{link.token}',
@@ -683,6 +912,8 @@ def _serialize_client_review(link):
         'analysis': link.analysis if isinstance(link.analysis, dict) else {},
         'status': link.status,
         'response': link.response if isinstance(link.response, dict) else {},
+        'history': history,
+        'notifyOnResponse': link.notify_on_response,
         'submittedAt': link.submitted_at.isoformat() if link.submitted_at else None,
         'updatedAt': link.updated_at.isoformat(),
         'canSubmit': not is_submitted,
@@ -723,57 +954,39 @@ def _validated_client_review_snapshot(payload):
     return session_id, project_name, analysis
 
 
-def _validated_client_review_response(payload, analysis):
-    questions = analysis.get('client_questions') if isinstance(analysis, dict) else []
-    question_count = len(questions) if isinstance(questions, list) else 0
-
-    raw_answers = payload.get('answers', [])
-    if not isinstance(raw_answers, list):
-        raise ValueError('Answers must be a list.')
-    if len(raw_answers) > max(question_count, 1) + 10:
-        raise ValueError('Too many answers were provided.')
-    answers = []
-    seen_indexes = set()
-    for item in raw_answers:
-        if not isinstance(item, dict):
-            raise ValueError('Each answer must be an object.')
-        index = item.get('index')
-        if isinstance(index, bool) or not isinstance(index, int):
-            raise ValueError('Each answer needs a valid question index.')
-        if index < 0 or index >= question_count:
-            raise ValueError('An answer referenced an unknown question.')
-        answer = item.get('answer')
-        if not isinstance(answer, str):
-            raise ValueError('Each answer must be text.')
-        answer = answer.strip()
-        if len(answer) > MAX_CLIENT_ANSWER_CHARS:
-            raise ValueError(
-                f'Each answer must be {MAX_CLIENT_ANSWER_CHARS:,} characters or fewer.'
-            )
-        if not answer or index in seen_indexes:
-            continue
-        answers.append({'index': index, 'answer': answer})
-        seen_indexes.add(index)
-
+def _validated_client_review_response(payload):
     decision = payload.get('decision')
     if decision not in (
         ClientReviewLink.STATUS_APPROVED,
         ClientReviewLink.STATUS_CHANGES_REQUESTED,
+        ClientReviewLink.STATUS_REJECTED,
     ):
-        raise ValueError('Choose whether to approve the scope or request changes.')
+        raise ValueError('Choose whether to approve, request changes, or reject the scope.')
 
     scope_confirmed = payload.get('scopeConfirmed')
+    if scope_confirmed is None and decision != ClientReviewLink.STATUS_APPROVED:
+        scope_confirmed = False
     if not isinstance(scope_confirmed, bool):
         raise ValueError('Confirm whether the scope is correct.')
     if decision == ClientReviewLink.STATUS_APPROVED and not scope_confirmed:
-        raise ValueError('Confirm the scope before signing off.')
+        raise ValueError('Confirm the scope before approving it.')
+
+    scope_changes = _clean_client_multiline(
+        payload.get('scopeChanges'), 'Scope changes', MAX_CLIENT_NOTE_CHARS
+    )
+    message = _clean_client_multiline(payload.get('message'), 'Message', MAX_CLIENT_NOTE_CHARS)
+    if (
+        decision in (ClientReviewLink.STATUS_CHANGES_REQUESTED, ClientReviewLink.STATUS_REJECTED)
+        and not message
+        and not scope_changes
+    ):
+        if decision == ClientReviewLink.STATUS_REJECTED:
+            raise ValueError('Tell the project owner why you are rejecting this scope.')
+        raise ValueError('Tell the project owner what needs to change.')
 
     return {
-        'answers': answers,
         'scopeConfirmed': scope_confirmed,
-        'scopeChanges': _clean_client_multiline(
-            payload.get('scopeChanges'), 'Scope changes', MAX_CLIENT_NOTE_CHARS
-        ),
+        'scopeChanges': scope_changes,
         'decision': decision,
         'clientName': _clean_client_line(
             payload.get('clientName'),
@@ -787,15 +1000,24 @@ def _validated_client_review_response(payload, analysis):
             MAX_CLIENT_NAME_CHARS,
             required=False,
         ),
-        'message': _clean_client_multiline(
-            payload.get('message'), 'Message', MAX_CLIENT_NOTE_CHARS
-        ),
+        'message': message,
     }
 
 
 @csrf_exempt
-@require_POST
+@require_http_methods(['GET', 'POST'])
 def client_reviews(request):
+    if request.method == 'GET':
+        raw_session_id = request.GET.get('session_id') or request.GET.get('sessionId')
+        try:
+            session_id = uuid.UUID(str(raw_session_id))
+        except (ValueError, AttributeError, TypeError):
+            return _error('Invalid review session id.', 400)
+        link = ClientReviewLink.objects.filter(session_id=session_id).first()
+        if link is None:
+            return _json_response({'review': None})
+        return _json_response({'review': _serialize_client_review(link)})
+
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -804,48 +1026,149 @@ def client_reviews(request):
     except ValueError as exc:
         return _error(str(exc), 400)
 
+    notify_value = payload.get('notifyOnResponse')
+    if notify_value is not None and not isinstance(notify_value, bool):
+        return _error('notifyOnResponse must be true or false.', 400)
+
     _, user = _resolve_auth(request)
+    revise_requested = payload.get('revise') is True
     link = ClientReviewLink.objects.filter(session_id=session_id).first()
     created = False
+    revised = False
     if link is None:
         try:
-            link = ClientReviewLink.objects.create(
-                session_id=session_id,
-                user=user,
-                project_name=project_name,
-                analysis=analysis,
-            )
+            create_kwargs = {
+                'session_id': session_id,
+                'user': user,
+                'project_name': project_name,
+                'analysis': analysis,
+            }
+            if notify_value is not None:
+                create_kwargs['notify_on_response'] = notify_value
+            link = ClientReviewLink.objects.create(**create_kwargs)
             created = True
         except IntegrityError:
             link = ClientReviewLink.objects.filter(session_id=session_id).first()
             if link is None:
-                return _error('Could not create this client review link. Please try again.', 409)
+                return _error('Could not create this final approval link. Please try again.', 409)
     elif link.status == ClientReviewLink.STATUS_PENDING:
         link.project_name = project_name
         link.analysis = analysis
+        if notify_value is not None:
+            link.notify_on_response = notify_value
         if user is not None and link.user_id is None:
             link.user = user
-        link.save(update_fields=['project_name', 'analysis', 'user', 'updated_at'])
+        link.save(
+            update_fields=[
+                'project_name',
+                'analysis',
+                'notify_on_response',
+                'user',
+                'updated_at',
+            ]
+        )
+    elif revise_requested:
+        history = list(link.history) if isinstance(link.history, list) else []
+        history.append(
+            {
+                'projectName': link.project_name,
+                'analysis': link.analysis,
+                'status': link.status,
+                'response': link.response,
+                'submittedAt': link.submitted_at.isoformat() if link.submitted_at else None,
+            }
+        )
+        link.history = history
+        link.token = generate_client_review_token()
+        link.project_name = project_name
+        link.analysis = analysis
+        link.response = {}
+        link.status = ClientReviewLink.STATUS_PENDING
+        link.submitted_at = None
+        if notify_value is not None:
+            link.notify_on_response = notify_value
+        if user is not None and link.user_id is None:
+            link.user = user
+        link.save(
+            update_fields=[
+                'history',
+                'token',
+                'project_name',
+                'analysis',
+                'response',
+                'status',
+                'submitted_at',
+                'notify_on_response',
+                'user',
+                'updated_at',
+            ]
+        )
+        revised = True
 
     logger.info(
         'Client review link %s link_id=%s session_id=%s status=%s',
-        'created' if created else 'reused',
+        'revised' if revised else 'created' if created else 'reused',
         link.id,
         link.session_id,
         link.status,
     )
     return _json_response(
-        {'review': _serialize_client_review(link), 'created': created},
+        {'review': _serialize_client_review(link), 'created': created, 'revised': revised},
         status=201 if created else 200,
     )
 
 
-@require_GET
+@csrf_exempt
+@require_http_methods(['GET', 'PATCH'])
 def client_review_detail(request, token):
     link = ClientReviewLink.objects.filter(token=token).first()
     if link is None:
-        return _error('This client review link is invalid or no longer available.', 404)
+        return _error('This final approval link is invalid or no longer available.', 404)
+    if request.method == 'GET':
+        return _json_response({'review': _serialize_client_review(link)})
+
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+    notify_value = payload.get('notifyOnResponse')
+    if not isinstance(notify_value, bool):
+        return _error('notifyOnResponse must be true or false.', 400)
+    if link.status != ClientReviewLink.STATUS_PENDING:
+        return _error('This approval request is no longer waiting for a response.', 409)
+    link.notify_on_response = notify_value
+    link.save(update_fields=['notify_on_response', 'updated_at'])
+    logger.info(
+        'Client review notify setting updated link_id=%s notify=%s',
+        link.id,
+        notify_value,
+    )
     return _json_response({'review': _serialize_client_review(link)})
+
+
+@csrf_exempt
+@require_POST
+def client_review_cancel(request, token):
+    try:
+        with transaction.atomic():
+            link = ClientReviewLink.objects.select_for_update().filter(token=token).first()
+            if link is None:
+                return _error('This final approval link is invalid or no longer available.', 404)
+            if link.status != ClientReviewLink.STATUS_PENDING:
+                return _error('This approval request can no longer be cancelled.', 409)
+            link.status = ClientReviewLink.STATUS_CANCELLED
+            link.response = {}
+            link.submitted_at = None
+            link.save(update_fields=['status', 'response', 'submitted_at', 'updated_at'])
+    except ClientReviewLink.DoesNotExist:
+        return _error('This final approval link is invalid or no longer available.', 404)
+
+    logger.info('Client review cancelled link_id=%s', link.id)
+    return _json_response(
+        {
+            'review': _serialize_client_review(link),
+            'message': 'The final approval request was cancelled.',
+        }
+    )
 
 
 @csrf_exempt
@@ -859,11 +1182,11 @@ def client_review_submit(request, token):
         with transaction.atomic():
             link = ClientReviewLink.objects.select_for_update().filter(token=token).first()
             if link is None:
-                return _error('This client review link is invalid or no longer available.', 404)
+                return _error('This final approval link is invalid or no longer available.', 404)
             if link.status != ClientReviewLink.STATUS_PENDING:
-                return _error('This client review has already been submitted.', 409)
+                return _error('This approval response has already been submitted.', 409)
             try:
-                response = _validated_client_review_response(payload, link.analysis)
+                response = _validated_client_review_response(payload)
             except ValueError as exc:
                 return _error(str(exc), 400)
             link.response = response
@@ -871,14 +1194,24 @@ def client_review_submit(request, token):
             link.submitted_at = timezone.now()
             link.save(update_fields=['response', 'status', 'submitted_at', 'updated_at'])
     except ClientReviewLink.DoesNotExist:
-        return _error('This client review link is invalid or no longer available.', 404)
+        return _error('This final approval link is invalid or no longer available.', 404)
 
     logger.info(
-        'Client review submitted link_id=%s status=%s answers=%s',
+        'Client review submitted link_id=%s status=%s decision=%s',
         link.id,
         link.status,
-        len(response['answers']),
+        response['decision'],
     )
+    if link.notify_on_response:
+        try:
+            send_client_review_status_email(link)
+        except Exception:
+            logger.exception(
+                'Client review status email failed link_id=%s user_id=%s status=%s',
+                link.id,
+                link.user_id,
+                link.status,
+            )
     return _json_response(
         {
             'review': _serialize_client_review(link),

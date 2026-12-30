@@ -1,10 +1,14 @@
+import { useState } from 'react'
 import {
   ChatCircleDots,
+  Check,
   CheckCircle,
-  Clock,
+  Copy,
   FileText,
+  Prohibit,
   WarningCircle,
 } from '@phosphor-icons/react'
+import { writeClipboardText } from '../clipboard'
 
 function formatSubmittedAt(isoDate) {
   if (!isoDate) return ''
@@ -19,10 +23,47 @@ function formatSubmittedAt(isoDate) {
   }).format(date)
 }
 
+function getStatusMeta(status) {
+  if (status === 'approved') {
+    return {
+      label: 'Scope approved',
+      tone: 'border-confirmed/25 bg-confirmed-bg/70',
+      iconTone: 'bg-confirmed/12 text-confirmed',
+      labelTone: 'text-confirmed',
+      Icon: CheckCircle,
+      decision: 'approved',
+    }
+  }
+  if (status === 'rejected') {
+    return {
+      label: 'Scope rejected',
+      tone: 'border-missing/25 bg-missing-bg/70',
+      iconTone: 'bg-missing/12 text-missing',
+      labelTone: 'text-missing',
+      Icon: Prohibit,
+      decision: 'rejected',
+    }
+  }
+  return {
+    label: 'Changes requested',
+    tone: 'border-unclear/25 bg-unclear-bg/70',
+    iconTone: 'bg-unclear/15 text-unclear',
+    labelTone: 'text-unclear',
+    Icon: WarningCircle,
+    decision: 'changes_requested',
+  }
+}
+
 export function ClientReviewSummary({ review, className = '' }) {
+  const [copiedTarget, setCopiedTarget] = useState(null)
+  const [copyError, setCopyError] = useState('')
+
   if (!review || !review.response) return null
 
   const { response, analysis } = review
+  const status = review.status || response.decision
+  const meta = getStatusMeta(status)
+  const StatusIcon = meta.Icon
   const questions = Array.isArray(analysis?.client_questions) ? analysis.client_questions : []
   const answers = Array.isArray(response.answers) ? response.answers : []
   const answered = answers
@@ -32,33 +73,54 @@ export function ClientReviewSummary({ review, className = '' }) {
       question: questions[item.index].question,
       answer: String(item.answer).trim(),
     }))
-  const approved = review.status === 'approved'
+  const noteLabel =
+    meta.decision === 'approved'
+      ? 'Note to the project owner'
+      : meta.decision === 'rejected'
+        ? 'Reason for rejection'
+        : 'Requested changes'
+
+  async function copyText(target, text) {
+    if (!text) return
+    const copied = await writeClipboardText(text)
+    if (!copied) {
+      setCopyError('Copy failed. Select the text and copy it manually.')
+      return
+    }
+    setCopyError('')
+    setCopiedTarget(target)
+    window.setTimeout(() => setCopiedTarget(null), 1800)
+  }
+
+  function renderCopyButton(target, text, label) {
+    const copied = copiedTarget === target
+    return (
+      <button
+        type="button"
+        onClick={() => copyText(target, text)}
+        aria-label={`Copy ${label.toLowerCase()}`}
+        title={`Copy ${label.toLowerCase()}`}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[10px] font-bold text-muted transition hover:border-teal/50 hover:text-teal"
+      >
+        {copied ? <Check size={12} weight="bold" /> : <Copy size={12} weight="bold" />}
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    )
+  }
 
   return (
     <div className={`space-y-4 ${className}`}>
       <div
-        className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 ${
-          approved
-            ? 'border-confirmed/25 bg-confirmed-bg/70'
-            : 'border-unclear/25 bg-unclear-bg/70'
-        }`}
+        className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 ${meta.tone}`}
       >
         <div className="flex items-start gap-3">
           <span
-            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-              approved ? 'bg-confirmed/12 text-confirmed' : 'bg-unclear/15 text-unclear'
-            }`}
+            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.iconTone}`}
           >
-            {approved ? (
-              <CheckCircle size={20} weight="fill" />
-            ) : (
-              <WarningCircle size={20} weight="fill" />
-            )}
+            <StatusIcon size={20} weight="fill" />
           </span>
           <div>
-            <p className="text-sm font-bold text-strong">
-              {approved ? 'Scope approved' : 'Changes requested'}
-            </p>
+            <p className={`text-sm font-bold ${meta.labelTone}`}>{meta.label}</p>
             <p className="mt-0.5 text-xs leading-5 text-muted">
               {response.clientName || 'Client'}
               {response.clientCompany ? ` · ${response.clientCompany}` : ''}
@@ -73,21 +135,56 @@ export function ClientReviewSummary({ review, className = '' }) {
               : 'bg-surface text-muted ring-1 ring-line'
           }`}
         >
-          {response.scopeConfirmed ? (
-            <CheckCircle size={13} weight="fill" />
-          ) : (
-            <Clock size={13} weight="bold" />
-          )}
+          <CheckCircle size={13} weight="fill" />
           {response.scopeConfirmed ? 'Scope confirmed' : 'Scope not confirmed'}
         </span>
       </div>
 
-      <div className="rounded-2xl border border-line bg-paper/70 p-4">
-        <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
-          <ChatCircleDots size={16} className="text-teal" />
-          Question answers · {answered.length}
-        </p>
-        {answered.length > 0 ? (
+      {(response.scopeChanges || response.message) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {response.scopeChanges && (
+            <div className="min-w-0 rounded-2xl border border-line bg-paper/70 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                  <FileText size={15} className="text-unclear" />
+                  Scope changes
+                </p>
+                {renderCopyButton('scopeChanges', response.scopeChanges, 'Scope changes')}
+              </div>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-ink [overflow-wrap:anywhere]">
+                {response.scopeChanges}
+              </p>
+            </div>
+          )}
+          {response.message && (
+            <div
+              className={`min-w-0 rounded-2xl border border-line bg-paper/70 p-4 ${
+                response.scopeChanges ? '' : 'sm:col-span-2'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
+                  <ChatCircleDots size={15} className="text-teal" />
+                  {noteLabel}
+                </p>
+                {renderCopyButton('message', response.message, noteLabel)}
+              </div>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-ink [overflow-wrap:anywhere]">
+                {response.message}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {copyError && <p className="text-xs font-semibold text-missing">{copyError}</p>}
+
+      {answered.length > 0 && (
+        <div className="rounded-2xl border border-line bg-paper/70 p-4">
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
+            <ChatCircleDots size={16} className="text-teal" />
+            Earlier question answers · {answered.length}
+          </p>
           <div className="mt-3 space-y-3">
             {answered.map((item) => (
               <div key={item.index} className="rounded-xl bg-surface p-3 ring-1 ring-line">
@@ -100,39 +197,6 @@ export function ClientReviewSummary({ review, className = '' }) {
               </div>
             ))}
           </div>
-        ) : (
-          <p className="mt-2 text-sm text-muted">No question answers were added.</p>
-        )}
-      </div>
-
-      {(response.scopeChanges || response.message) && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {response.scopeChanges && (
-            <div className="min-w-0 rounded-2xl border border-line bg-paper/70 p-4">
-              <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
-                <FileText size={15} className="text-unclear" />
-                Scope changes
-              </p>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-ink [overflow-wrap:anywhere]">
-                {response.scopeChanges}
-              </p>
-            </div>
-          )}
-          {response.message && (
-            <div
-              className={`min-w-0 rounded-2xl border border-line bg-paper/70 p-4 ${
-                response.scopeChanges ? '' : 'sm:col-span-2'
-              }`}
-            >
-              <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-muted">
-                <ChatCircleDots size={15} className="text-teal" />
-                Note to the project owner
-              </p>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-ink [overflow-wrap:anywhere]">
-                {response.message}
-              </p>
-            </div>
-          )}
         </div>
       )}
     </div>

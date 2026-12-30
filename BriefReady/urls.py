@@ -24,6 +24,13 @@ urlpatterns = [
     path('api/chats/', views.chats, name='chats'),
     path('api/chats/<uuid:session_id>/', views.chat_detail, name='chat_detail'),
     path('api/review-sessions/<uuid:session_id>/', views.review_session, name='review_session'),
+    path('api/client-reviews/', views.client_reviews, name='client_reviews'),
+    path('api/client-reviews/<str:token>/', views.client_review_detail, name='client_review_detail'),
+    path(
+        'api/client-reviews/<str:token>/submit/',
+        views.client_review_submit,
+        name='client_review_submit',
+    ),
     path('api/analyze/', views.analyze_request, name='analyze_request'),
     path('api/analyze/<str:task_id>/', views.analyze_status, name='analyze_status'),
 ]

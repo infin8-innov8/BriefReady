@@ -50,6 +50,7 @@ OUTPUT FORMAT RULES:
 - Follow this exact JSON schema:
 
 {
+  "project_name": "Short 2-5 word project name in title case derived only from confirmed wording, or 'To be confirmed'",
   "project_type_detected": "Short label of what the client is asking for, or 'To be confirmed'",
   "confirmed_requirements": [
     {
@@ -317,6 +318,18 @@ def _normalize_core_features(value):
     return features or ['To be confirmed']
 
 
+def _normalize_project_name(value, project_type):
+    """Return a short editable title derived from the confirmed project wording."""
+    cleaned = _clean_text(value, 80).strip(' .')
+    if cleaned and not cleaned.lower().startswith('to be confirmed'):
+        return cleaned
+    if project_type and project_type != 'To be confirmed':
+        fallback = _clean_text(project_type, 80).strip(' .')
+        if fallback:
+            return fallback
+    return 'Untitled project'
+
+
 def _normalize_analysis(data, message):
     """Validate and normalize model output against the product's golden rule.
 
@@ -333,6 +346,7 @@ def _normalize_analysis(data, message):
     project_type = _clean_text(data.get('project_type_detected'), 120) or 'To be confirmed'
     if project_type.lower().startswith('to be confirmed'):
         project_type = 'To be confirmed'
+    project_name = _normalize_project_name(data.get('project_name'), project_type)
 
     confirmed = []
     seen_confirmed = set()
@@ -470,6 +484,7 @@ def _normalize_analysis(data, message):
             break
 
     analysis = {
+        'project_name': project_name,
         'project_type_detected': project_type,
         'confirmed_requirements': confirmed,
         'unclear_items': unclear,

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "BriefReady/wsgi.py": { "maxDuration": 60 },
+    "worker.py": { "maxDuration": 60 }
+  }
+}

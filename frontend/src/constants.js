@@ -1,0 +1,4 @@
+export const MAX_REQUEST_CHARS = 7000
+export const MAX_CHAT_NAME_CHARS = 80
+export const MAX_CLIENT_ANSWER_CHARS = 2000
+export const MAX_CLIENT_NOTE_CHARS = 3000

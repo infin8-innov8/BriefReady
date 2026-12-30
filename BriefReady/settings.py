@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -21,16 +22,48 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
+def env_required(name, *, allow_empty=False):
+    """Read a required environment variable without a silent fallback."""
+    value = os.getenv(name)
+    if value is None:
+        raise ImproperlyConfigured(f'Missing required environment variable: {name}')
+    if not allow_empty and not value.strip():
+        raise ImproperlyConfigured(f'Environment variable {name} must not be empty.')
+    return value
+
+
+def env_bool(name):
+    value = env_required(name).strip().lower()
+    if value not in {'1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'}:
+        raise ImproperlyConfigured(
+            f'Environment variable {name} must be a boolean value.'
+        )
+    return value in {'1', 'true', 'yes', 'on'}
+
+
+def env_int(name):
+    value = env_required(name).strip()
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f'Environment variable {name} must be an integer.'
+        ) from exc
+
+
+def env_list(name, *, allow_empty=False):
+    value = env_required(name, allow_empty=allow_empty)
+    return [item.strip() for item in value.split(',') if item.strip()]
+
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('SECRET_KEY')
+SECRET_KEY = env_required('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env_bool('DEBUG')
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = env_list('ALLOWED_HOSTS')
+CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS', allow_empty=True)
 
 
 # Application definition
@@ -84,22 +117,25 @@ WSGI_APPLICATION = 'BriefReady.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('DB_NAME', 'briefready_db'),
-        'USER': os.getenv('DB_USER', 'br_user'),
-        'PASSWORD': os.getenv('DB_PASSWORD', ''),
-        'HOST': os.getenv('DB_HOST', 'localhost'),
-        'PORT': os.getenv('DB_PORT', '5432'),
+        'NAME': env_required('DB_NAME'),
+        'USER': env_required('DB_USER'),
+        'PASSWORD': env_required('DB_PASSWORD'),
+        'HOST': env_required('DB_HOST'),
+        'PORT': env_required('DB_PORT'),
         'CONN_MAX_AGE': 60,
+        'OPTIONS': {'sslmode': env_required('DB_SSLMODE')},
     }
 }
 
 
 # Standard application logging for the web process and Celery worker.
 
-LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO').upper()
+LOG_LEVEL = env_required('LOG_LEVEL').upper()
 if LOG_LEVEL not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
-    LOG_LEVEL = 'INFO'
-LOG_FILE = Path(os.getenv('LOG_FILE', 'logs/briefready.log'))
+    raise ImproperlyConfigured(
+        'Environment variable LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL.'
+    )
+LOG_FILE = Path(env_required('LOG_FILE'))
 if not LOG_FILE.is_absolute():
     LOG_FILE = BASE_DIR / LOG_FILE
 LOG_FILE = str(LOG_FILE)
@@ -108,6 +144,11 @@ Path(LOG_FILE).parent.mkdir(parents=True, exist_ok=True)
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
+    'filters': {
+        'quiet_probes': {
+            '()': 'BriefReady.log_filters.QuietProbeFilter',
+        },
+    },
     'formatters': {
         'standard': {
             'format': '%(asctime)s %(levelname)s [pid=%(process)d %(threadName)s] %(name)s: %(message)s',
@@ -117,11 +158,13 @@ LOGGING = {
         'console': {
             'class': 'logging.StreamHandler',
             'formatter': 'standard',
+            'filters': ['quiet_probes'],
         },
         'file': {
             'class': 'logging.handlers.WatchedFileHandler',
             'filename': LOG_FILE,
             'formatter': 'standard',
+            'filters': ['quiet_probes'],
         },
     },
     'root': {
@@ -184,6 +227,9 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -193,40 +239,33 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Frontend access
 
-FRONTEND_URL = (os.getenv('FRONTEND_URL') or 'http://127.0.0.1:5173').rstrip('/')
+FRONTEND_URL = env_required('FRONTEND_URL').rstrip('/')
 
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv(
-        'CORS_ALLOWED_ORIGINS',
-        'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173',
-    ).split(',')
-    if origin.strip()
-]
+CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS', allow_empty=True)
 CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1):\d+$']
 
 
 # BriefReady analysis API
 
-LLM_API_KEY = os.getenv('LLM_API_KEY', '').strip()
-LLM_API_BASE_URL = os.getenv('LLM_API_BASE_URL', 'https://integrate.api.nvidia.com/v1').rstrip('/')
-LLM_MODEL = os.getenv('LLM_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
-LLM_ENABLE_THINKING = os.getenv('LLM_ENABLE_THINKING', 'false').strip().lower() in {'1', 'true', 'yes', 'on'}
-LLM_MAX_INPUT_CHARS = 5000
+LLM_API_KEY = env_required('LLM_API_KEY').strip()
+LLM_API_BASE_URL = env_required('LLM_API_BASE_URL').rstrip('/')
+LLM_MODEL = env_required('LLM_MODEL')
+LLM_ENABLE_THINKING = env_bool('LLM_ENABLE_THINKING')
+LLM_MAX_INPUT_CHARS = 7000
 
 
 # Temporary review state (Redis, TTL-based)
 
-REVIEW_REDIS_URL = os.getenv('REVIEW_REDIS_URL', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
-REVIEW_SESSION_TTL_SECONDS = int(os.getenv('REVIEW_SESSION_TTL_SECONDS', '86400'))
+REVIEW_REDIS_URL = env_required('REVIEW_REDIS_URL')
+REVIEW_SESSION_TTL_SECONDS = env_int('REVIEW_SESSION_TTL_SECONDS')
 REVIEW_SESSION_MAX_MESSAGES = 50
-REVIEW_SESSION_MAX_CHARS = 5000
+REVIEW_SESSION_MAX_CHARS = 7000
 
 
 # Async analysis queue (Celery + Redis)
 
-CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/1')
-CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', 'redis://127.0.0.1:6379/2')
+CELERY_BROKER_URL = env_required('CELERY_BROKER_URL')
+CELERY_RESULT_BACKEND = env_required('CELERY_RESULT_BACKEND')
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 600
@@ -234,23 +273,20 @@ CELERY_TASK_SOFT_TIME_LIMIT = 540
 CELERY_RESULT_EXPIRES = 3600
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
-AUTH_TOKEN_TTL_DAYS = int(os.getenv('AUTH_TOKEN_TTL_DAYS', '30'))
+AUTH_TOKEN_TTL_DAYS = env_int('AUTH_TOKEN_TTL_DAYS')
 
 # Email OTP delivery
 
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
-EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('1', 'true', 'yes', 'on')
-EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').lower() in ('1', 'true', 'yes', 'on')
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '').strip()
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '').replace(' ', '').strip()
-EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
-DEFAULT_FROM_EMAIL = os.getenv(
-    'DEFAULT_FROM_EMAIL',
-    f'BriefReady <{EMAIL_HOST_USER}>' if EMAIL_HOST_USER else 'BriefReady <no-reply@briefready.local>',
-)
+EMAIL_BACKEND = env_required('EMAIL_BACKEND')
+EMAIL_HOST = env_required('EMAIL_HOST')
+EMAIL_PORT = env_int('EMAIL_PORT')
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS')
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL')
+EMAIL_HOST_USER = env_required('EMAIL_HOST_USER').strip()
+EMAIL_HOST_PASSWORD = env_required('EMAIL_HOST_PASSWORD').replace(' ', '').strip()
+EMAIL_TIMEOUT = env_int('EMAIL_TIMEOUT')
+DEFAULT_FROM_EMAIL = env_required('DEFAULT_FROM_EMAIL')
 
-OTP_TTL_SECONDS = int(os.getenv('OTP_TTL_SECONDS', '600'))
-OTP_RESEND_COOLDOWN_SECONDS = int(os.getenv('OTP_RESEND_COOLDOWN_SECONDS', '60'))
-OTP_MAX_ATTEMPTS = int(os.getenv('OTP_MAX_ATTEMPTS', '5'))
+OTP_TTL_SECONDS = env_int('OTP_TTL_SECONDS')
+OTP_RESEND_COOLDOWN_SECONDS = env_int('OTP_RESEND_COOLDOWN_SECONDS')
+OTP_MAX_ATTEMPTS = env_int('OTP_MAX_ATTEMPTS')

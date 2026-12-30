@@ -230,5 +230,10 @@ frontend/.env.local
 frontend/.env.*.local
 BriefReady-frontend.zip
 
-# Local application logs
+# Local application logs and generated assets
 logs/
+staticfiles/
+.vercel/
+.neon
+.env.local
+chats*.json

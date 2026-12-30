@@ -2,6 +2,7 @@
 
 import json
 import logging
+import uuid
 
 from celery.result import AsyncResult
 from django.conf import settings
@@ -11,13 +12,21 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.http import HttpResponseRedirect, JsonResponse
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from kombu.exceptions import OperationalError as KombuOperationalError
 
 from .celery import app as celery_app
 from .emails import send_welcome_email
-from .models import AuthToken, EmailOTP, SavedAnalysis, SavedRequest, hash_token
+from .models import (
+    AuthToken,
+    ClientReviewLink,
+    EmailOTP,
+    SavedAnalysis,
+    SavedRequest,
+    hash_token,
+)
 from .otp import (
     OTPDeliveryError,
     OTPRateLimited,
@@ -26,6 +35,7 @@ from .otp import (
     verify_otp,
 )
 from .review_sessions import (
+    MAX_CHAT_NAME_CHARS as MAX_CHAT_NAME_LIMIT,
     ReviewSessionError,
     default_chat_name,
     delete_session_state,
@@ -624,6 +634,255 @@ def review_session(request, session_id):
             'sessionId': str(session_id),
             **state,
             'expiresInSeconds': settings.REVIEW_SESSION_TTL_SECONDS,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shareable client review links (public token, immutable submitted response)
+# ---------------------------------------------------------------------------
+
+MAX_CLIENT_REVIEW_ANALYSIS_BYTES = 400_000
+MAX_CLIENT_ANSWER_CHARS = 2000
+MAX_CLIENT_NOTE_CHARS = 3000
+MAX_CLIENT_NAME_CHARS = 120
+
+
+def _clean_client_line(value, label, limit, *, required=False):
+    if value is None or value == '':
+        if required:
+            raise ValueError(f'{label} is required.')
+        return ''
+    if not isinstance(value, str):
+        raise ValueError(f'{label} must be text.')
+    cleaned = ' '.join(value.split()).strip()
+    if required and not cleaned:
+        raise ValueError(f'{label} is required.')
+    if len(cleaned) > limit:
+        raise ValueError(f'{label} must be {limit:,} characters or fewer.')
+    return cleaned
+
+
+def _clean_client_multiline(value, label, limit):
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str):
+        raise ValueError(f'{label} must be text.')
+    cleaned = value.replace('\r\n', '\n').replace('\r', '\n').strip()
+    if len(cleaned) > limit:
+        raise ValueError(f'{label} must be {limit:,} characters or fewer.')
+    return cleaned
+
+
+def _serialize_client_review(link):
+    is_submitted = link.status != ClientReviewLink.STATUS_PENDING
+    return {
+        'token': link.token,
+        'path': f'/review/{link.token}',
+        'projectName': link.project_name,
+        'analysis': link.analysis if isinstance(link.analysis, dict) else {},
+        'status': link.status,
+        'response': link.response if isinstance(link.response, dict) else {},
+        'submittedAt': link.submitted_at.isoformat() if link.submitted_at else None,
+        'updatedAt': link.updated_at.isoformat(),
+        'canSubmit': not is_submitted,
+    }
+
+
+def _validated_client_review_snapshot(payload):
+    raw_session_id = payload.get('sessionId')
+    try:
+        session_id = uuid.UUID(str(raw_session_id))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError('Invalid review session id.') from exc
+
+    analysis = payload.get('analysis')
+    if not isinstance(analysis, dict) or not analysis:
+        raise ValueError('A completed analysis is required.')
+    try:
+        serialized = json.dumps(analysis, separators=(',', ':'))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Analysis could not be serialized.') from exc
+    if len(serialized.encode('utf-8')) > MAX_CLIENT_REVIEW_ANALYSIS_BYTES:
+        raise ValueError('Analysis payload is too large.')
+
+    raw_name = payload.get('projectName')
+    project_name = _clean_client_line(
+        raw_name, 'Project name', MAX_CHAT_NAME_LIMIT, required=False
+    )
+    if not project_name:
+        project_name = _clean_client_line(
+            analysis.get('project_name') or analysis.get('project_type_detected'),
+            'Project name',
+            MAX_CHAT_NAME_LIMIT,
+            required=False,
+        )
+    if not project_name:
+        project_name = 'Client project review'
+
+    return session_id, project_name, analysis
+
+
+def _validated_client_review_response(payload, analysis):
+    questions = analysis.get('client_questions') if isinstance(analysis, dict) else []
+    question_count = len(questions) if isinstance(questions, list) else 0
+
+    raw_answers = payload.get('answers', [])
+    if not isinstance(raw_answers, list):
+        raise ValueError('Answers must be a list.')
+    if len(raw_answers) > max(question_count, 1) + 10:
+        raise ValueError('Too many answers were provided.')
+    answers = []
+    seen_indexes = set()
+    for item in raw_answers:
+        if not isinstance(item, dict):
+            raise ValueError('Each answer must be an object.')
+        index = item.get('index')
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ValueError('Each answer needs a valid question index.')
+        if index < 0 or index >= question_count:
+            raise ValueError('An answer referenced an unknown question.')
+        answer = item.get('answer')
+        if not isinstance(answer, str):
+            raise ValueError('Each answer must be text.')
+        answer = answer.strip()
+        if len(answer) > MAX_CLIENT_ANSWER_CHARS:
+            raise ValueError(
+                f'Each answer must be {MAX_CLIENT_ANSWER_CHARS:,} characters or fewer.'
+            )
+        if not answer or index in seen_indexes:
+            continue
+        answers.append({'index': index, 'answer': answer})
+        seen_indexes.add(index)
+
+    decision = payload.get('decision')
+    if decision not in (
+        ClientReviewLink.STATUS_APPROVED,
+        ClientReviewLink.STATUS_CHANGES_REQUESTED,
+    ):
+        raise ValueError('Choose whether to approve the scope or request changes.')
+
+    scope_confirmed = payload.get('scopeConfirmed')
+    if not isinstance(scope_confirmed, bool):
+        raise ValueError('Confirm whether the scope is correct.')
+    if decision == ClientReviewLink.STATUS_APPROVED and not scope_confirmed:
+        raise ValueError('Confirm the scope before signing off.')
+
+    return {
+        'answers': answers,
+        'scopeConfirmed': scope_confirmed,
+        'scopeChanges': _clean_client_multiline(
+            payload.get('scopeChanges'), 'Scope changes', MAX_CLIENT_NOTE_CHARS
+        ),
+        'decision': decision,
+        'clientName': _clean_client_line(
+            payload.get('clientName'),
+            'Your name',
+            MAX_CLIENT_NAME_CHARS,
+            required=True,
+        ),
+        'clientCompany': _clean_client_line(
+            payload.get('clientCompany'),
+            'Company',
+            MAX_CLIENT_NAME_CHARS,
+            required=False,
+        ),
+        'message': _clean_client_multiline(
+            payload.get('message'), 'Message', MAX_CLIENT_NOTE_CHARS
+        ),
+    }
+
+
+@csrf_exempt
+@require_POST
+def client_reviews(request):
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+    try:
+        session_id, project_name, analysis = _validated_client_review_snapshot(payload)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+
+    _, user = _resolve_auth(request)
+    link = ClientReviewLink.objects.filter(session_id=session_id).first()
+    created = False
+    if link is None:
+        try:
+            link = ClientReviewLink.objects.create(
+                session_id=session_id,
+                user=user,
+                project_name=project_name,
+                analysis=analysis,
+            )
+            created = True
+        except IntegrityError:
+            link = ClientReviewLink.objects.filter(session_id=session_id).first()
+            if link is None:
+                return _error('Could not create this client review link. Please try again.', 409)
+    elif link.status == ClientReviewLink.STATUS_PENDING:
+        link.project_name = project_name
+        link.analysis = analysis
+        if user is not None and link.user_id is None:
+            link.user = user
+        link.save(update_fields=['project_name', 'analysis', 'user', 'updated_at'])
+
+    logger.info(
+        'Client review link %s link_id=%s session_id=%s status=%s',
+        'created' if created else 'reused',
+        link.id,
+        link.session_id,
+        link.status,
+    )
+    return _json_response(
+        {'review': _serialize_client_review(link), 'created': created},
+        status=201 if created else 200,
+    )
+
+
+@require_GET
+def client_review_detail(request, token):
+    link = ClientReviewLink.objects.filter(token=token).first()
+    if link is None:
+        return _error('This client review link is invalid or no longer available.', 404)
+    return _json_response({'review': _serialize_client_review(link)})
+
+
+@csrf_exempt
+@require_POST
+def client_review_submit(request, token):
+    payload, error_response = _parse_json_body(request)
+    if error_response:
+        return error_response
+
+    try:
+        with transaction.atomic():
+            link = ClientReviewLink.objects.select_for_update().filter(token=token).first()
+            if link is None:
+                return _error('This client review link is invalid or no longer available.', 404)
+            if link.status != ClientReviewLink.STATUS_PENDING:
+                return _error('This client review has already been submitted.', 409)
+            try:
+                response = _validated_client_review_response(payload, link.analysis)
+            except ValueError as exc:
+                return _error(str(exc), 400)
+            link.response = response
+            link.status = response['decision']
+            link.submitted_at = timezone.now()
+            link.save(update_fields=['response', 'status', 'submitted_at', 'updated_at'])
+    except ClientReviewLink.DoesNotExist:
+        return _error('This client review link is invalid or no longer available.', 404)
+
+    logger.info(
+        'Client review submitted link_id=%s status=%s answers=%s',
+        link.id,
+        link.status,
+        len(response['answers']),
+    )
+    return _json_response(
+        {
+            'review': _serialize_client_review(link),
+            'message': 'Your review has been sent to the project owner.',
         }
     )
 

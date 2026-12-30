@@ -16,11 +16,11 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react'
 import { listChats, listSavedRequests, saveRequestToAccount } from '../api'
+import { MAX_REQUEST_CHARS } from '../constants'
 import { samples } from '../data/samples'
 import { UnderlineScribble } from './Doodles'
 
-// Mirrors LLM_MAX_INPUT_CHARS in Django settings and validates before submit.
-const MAX_CHARS = 5000
+const MAX_CHARS = MAX_REQUEST_CHARS
 
 function getInitials(user) {
   const parts = user?.name?.trim().split(/\s+/).filter(Boolean) ?? []

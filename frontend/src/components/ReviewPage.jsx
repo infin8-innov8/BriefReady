@@ -1,19 +1,26 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowClockwise,
   ArrowRight,
+  CaretDown,
   Check,
   Copy,
+  DownloadSimple,
   LockKey,
   PencilSimple,
   Plus,
+  ShareNetwork,
   ShieldCheck,
   Sparkle,
   WarningCircle,
   X,
 } from '@phosphor-icons/react'
 import { analyzeClientRequest } from '../api'
+import { writeClipboardText } from '../clipboard'
+import { MAX_CHAT_NAME_CHARS, MAX_REQUEST_CHARS } from '../constants'
 import { priorityStyles } from '../data/samples'
+import { downloadDraftBrief, getDraftBriefRows } from '../draftBrief'
+import ShareReviewDialog from './ShareReviewDialog'
 
 // The tabs map directly to the structured sections returned by /api/analyze/.
 const tabs = [
@@ -23,8 +30,13 @@ const tabs = [
   { id: 'questions', label: 'Questions' },
 ]
 
-const MAX_TOTAL_CHARS = 5000
-const MAX_CHAT_NAME_CHARS = 80
+const MAX_TOTAL_CHARS = MAX_REQUEST_CHARS
+const EXPORT_FORMATS = [
+  { format: 'pdf', label: 'PDF', extension: '.pdf' },
+  { format: 'md', label: 'Markdown', extension: '.md' },
+  { format: 'docx', label: 'Word', extension: '.docx' },
+  { format: 'txt', label: 'Plain text', extension: '.txt' },
+]
 
 function defaultChatName(messages) {
   const firstText =
@@ -57,34 +69,6 @@ function formatCreatedAt(isoDate) {
   }).format(date)
 }
 
-// Prefer the async Clipboard API, with a legacy fallback for browsers or
-// headless environments where clipboard permission is unavailable.
-async function writeClipboardText(text) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // Fall through to the temporary textarea approach.
-    }
-  }
-
-  try {
-    const textarea = document.createElement('textarea')
-    textarea.value = text
-    textarea.setAttribute('readonly', '')
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    const copied = document.execCommand('copy')
-    document.body.removeChild(textarea)
-    return copied
-  } catch {
-    return false
-  }
-}
-
 // Render the original message while preserving exact casing from the source,
 // even though quote lookup is case-insensitive.
 function TextWithHighlight({ text, quote }) {
@@ -100,42 +84,12 @@ function TextWithHighlight({ text, quote }) {
   )
 }
 
-const DRAFT_BRIEF_FIELDS = [
-  ['project_goal', 'Project goal'],
-  ['target_users', 'Target users'],
-  ['scope_and_pages', 'Scope & pages'],
-  ['core_features', 'Core features'],
-  ['content_and_asset_ownership', 'Content & asset ownership'],
-  ['timeline_and_deadline', 'Timeline & deadline'],
-  ['constraints_and_quality', 'Constraints & quality'],
-  ['definition_of_done', 'Definition of done'],
-]
-
-function isPendingValue(value) {
-  if (Array.isArray(value)) {
-    return (
-      value.length === 0 ||
-      value.every((item) => String(item).trim().toLowerCase().startsWith('to be confirmed'))
-    )
-  }
-  return !value || String(value).trim().toLowerCase().startsWith('to be confirmed')
-}
-
-function getDraftBriefRows(draftBrief) {
-  return DRAFT_BRIEF_FIELDS.map(([key, label]) => {
-    const rawValue = draftBrief?.[key]
-    const value = Array.isArray(rawValue)
-      ? rawValue
-          .map((item) => String(item).trim())
-          .filter(Boolean)
-          .join(' · ')
-      : String(rawValue || 'To be confirmed').trim()
-    return {
-      label,
-      value: value || 'To be confirmed',
-      pending: isPendingValue(rawValue),
-    }
-  })
+function buildQuestionsCopyText(questions, selectedIndexes) {
+  return questions
+    .map((question, index) => ({ question, index }))
+    .filter(({ index }) => selectedIndexes.has(index))
+    .map(({ question, index }) => `${index + 1}. [${question.priority}] ${question.question}`)
+    .join('\n')
 }
 
 // Build plain-text clipboard output for the active analysis tab.
@@ -291,6 +245,7 @@ function MessageBox({ message, index, activeQuote, maxLength, onSave }) {
 // Step 2 of the product flow: keep a timeline of client messages on the left
 // and the source-grounded review on the right.
 export default function ReviewPage({
+  sessionId,
   messages,
   sessionReady,
   sessionError,
@@ -324,6 +279,21 @@ export default function ReviewPage({
   const [showAddMessage, setShowAddMessage] = useState(false)
   const [newMessage, setNewMessage] = useState('')
   const [addError, setAddError] = useState('')
+  const [selectedQuestions, setSelectedQuestions] = useState(() => new Set())
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState(null)
+  const [exportError, setExportError] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)
+  const exportMenuRef = useRef(null)
+
+  const clientQuestions = Array.isArray(analysis?.client_questions)
+    ? analysis.client_questions
+    : []
+  const allQuestionsSelected =
+    clientQuestions.length > 0 && selectedQuestions.size === clientQuestions.length
+  const projectTitle = String(
+    chatName || analysis?.project_name || analysis?.project_type_detected || 'Untitled project',
+  ).trim()
 
   const remainingForNewMessage = Math.max(
     0,
@@ -334,6 +304,30 @@ export default function ReviewPage({
     setActiveQuote(null)
     setCopiedTarget(null)
   }, [combinedText])
+
+  useEffect(() => {
+    setSelectedQuestions(new Set())
+    setExportError('')
+    setExportMenuOpen(false)
+  }, [analysis, clientQuestions.length])
+
+  useEffect(() => {
+    if (!exportMenuOpen) return undefined
+    function handlePointerDown(event) {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target)) {
+        setExportMenuOpen(false)
+      }
+    }
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setExportMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [exportMenuOpen])
 
   // Skip the model call whenever the stored analysis already matches the wording.
   // Otherwise keep the previous analysis visible while the updated one loads.
@@ -380,8 +374,32 @@ export default function ReviewPage({
     window.setTimeout(() => setCopiedTarget(null), 1800)
   }
 
-  function toggleQuote(quote) {
-    setActiveQuote((current) => (current === quote ? null : quote))
+  function toggleQuestionSelection(index) {
+    setSelectedQuestions((current) => {
+      const next = new Set(current)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }
+
+  function toggleAllQuestions() {
+    setSelectedQuestions(
+      allQuestionsSelected ? new Set() : new Set(clientQuestions.map((_, index) => index)),
+    )
+  }
+
+  async function handleExport(format) {
+    setExportMenuOpen(false)
+    setExportError('')
+    setExportingFormat(format)
+    try {
+      await downloadDraftBrief(format, { analysis, projectName: projectTitle })
+    } catch (exportFailure) {
+      setExportError(exportFailure?.message || 'Could not export this draft brief.')
+    } finally {
+      setExportingFormat(null)
+    }
   }
 
   function handleAddMessageSubmit(event) {
@@ -476,27 +494,48 @@ export default function ReviewPage({
               Review
             </div>
             <label className="relative flex min-w-0 flex-1 items-center">
-              <span className="sr-only">Chat name</span>
+              <span className="sr-only">Project name</span>
               <PencilSimple
                 size={14}
                 className="pointer-events-none absolute left-3 text-muted"
               />
               <input
                 type="text"
-                aria-label="Chat name"
+                aria-label="Project name"
                 value={chatName}
                 maxLength={MAX_CHAT_NAME_CHARS}
                 onChange={(event) => onChatNameChange(event.target.value)}
                 onBlur={() => {
-                  if (!chatName.trim()) onChatNameChange(defaultChatName(safeMessages))
+                  if (!chatName.trim()) {
+                    onChatNameChange(
+                      analysis?.project_name || defaultChatName(safeMessages),
+                      true,
+                    )
+                  }
                 }}
-                placeholder="Name this chat"
+                placeholder="Name this project"
                 className="w-full max-w-xl truncate rounded-full border border-line bg-surface/85 py-2 pl-8 pr-3.5 text-sm font-bold text-strong outline-none transition placeholder:text-muted/60 focus:border-teal focus:bg-surface focus:ring-2 focus:ring-teal/15"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {hasResult && (
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                disabled={isUpdating}
+                title={
+                  isUpdating
+                    ? 'Wait for the updated review before sharing this link.'
+                    : 'Create a review link for your client'
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-teal-solid px-3.5 py-2 text-xs font-bold text-white transition hover:bg-teal disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <ShareNetwork size={14} weight="bold" />
+                Share with client
+              </button>
+            )}
             <span
               role="status"
               aria-label="Autosave status"
@@ -788,8 +827,11 @@ export default function ReviewPage({
                       <ShieldCheck size={13} weight="fill" />
                       Quotes verified
                     </span>
-                    <span className="rounded-full bg-surface px-3 py-1 text-[11px] font-semibold text-strong ring-1 ring-line">
-                      Exact wording kept
+                    <span
+                      title="Hover or focus a finding to highlight the client’s original wording"
+                      className="rounded-full bg-surface px-3 py-1 text-[11px] font-semibold text-strong ring-1 ring-line"
+                    >
+                      Hover to trace wording
                     </span>
                   </div>
                 </div>
@@ -816,20 +858,96 @@ export default function ReviewPage({
                         </button>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyToClipboard('tab', buildTabCopyText(activeTab, analysis))
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal"
-                    >
-                      {copiedTarget === 'tab' ? (
-                        <Check size={15} weight="bold" />
-                      ) : (
-                        <Copy size={15} />
-                      )}
-                      {copiedTarget === 'tab' ? 'Copied' : 'Copy'}
-                    </button>
+                    {activeTab === 'questions' ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-semibold text-muted">
+                          {selectedQuestions.size} selected
+                        </span>
+                        <button
+                          type="button"
+                          disabled={selectedQuestions.size === 0}
+                          onClick={() =>
+                            copyToClipboard(
+                              'selected-questions',
+                              buildQuestionsCopyText(clientQuestions, selectedQuestions),
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {copiedTarget === 'selected-questions' ? (
+                            <Check size={15} weight="bold" />
+                          ) : (
+                            <Copy size={15} />
+                          )}
+                          {copiedTarget === 'selected-questions' ? 'Copied' : 'Copy selected'}
+                        </button>
+                      </div>
+                    ) : activeTab === 'brief' ? (
+                      <div
+                        ref={exportMenuRef}
+                        className="relative flex flex-wrap items-center gap-2"
+                      >
+                        {exportError && (
+                          <span role="alert" className="text-[11px] font-semibold text-missing">
+                            {exportError}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={exportMenuOpen}
+                          aria-label="Export draft brief"
+                          disabled={Boolean(exportingFormat)}
+                          onClick={() => setExportMenuOpen((open) => !open)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {exportingFormat ? (
+                            <ArrowClockwise size={15} weight="bold" className="animate-spin" />
+                          ) : (
+                            <DownloadSimple size={15} weight="bold" />
+                          )}
+                          {exportingFormat ? 'Exporting…' : 'Export'}
+                          <CaretDown size={12} weight="bold" />
+                        </button>
+                        {exportMenuOpen && (
+                          <div
+                            role="menu"
+                            aria-label="Export formats"
+                            className="absolute right-0 top-full z-30 mt-2 w-48 overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-xl"
+                          >
+                            {EXPORT_FORMATS.map((option) => (
+                              <button
+                                key={option.format}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => handleExport(option.format)}
+                                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-bold text-strong transition hover:bg-soft hover:text-teal"
+                              >
+                                {option.label}
+                                <span className="text-[10px] font-semibold uppercase text-muted">
+                                  {option.extension}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard('tab', buildTabCopyText(activeTab, analysis))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-bold text-strong transition hover:border-teal hover:text-teal"
+                      >
+                        {copiedTarget === 'tab' ? (
+                          <Check size={15} weight="bold" />
+                        ) : (
+                          <Copy size={15} />
+                        )}
+                        {copiedTarget === 'tab' ? 'Copied' : 'Copy'}
+                      </button>
+                    )}
                   </div>
 
                   <div key={`${combinedText.slice(0, 24)}-${activeTab}`} className="tab-panel-enter review-scroll mt-5 min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1">
@@ -843,11 +961,22 @@ export default function ReviewPage({
                           {analysis.confirmed_requirements.length > 0 ? (
                             <div className="space-y-2">
                               {analysis.confirmed_requirements.map((item) => (
-                                <button
+                                <div
                                   key={`${item.category}-${item.requirement}-${item.quote}`}
-                                  type="button"
-                                  onClick={() => toggleQuote(item.quote)}
-                                  className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
+                                  tabIndex={0}
+                                  onMouseEnter={() => setActiveQuote(item.quote)}
+                                  onMouseLeave={() =>
+                                    setActiveQuote((current) =>
+                                      current === item.quote ? null : current,
+                                    )
+                                  }
+                                  onFocus={() => setActiveQuote(item.quote)}
+                                  onBlur={() =>
+                                    setActiveQuote((current) =>
+                                      current === item.quote ? null : current,
+                                    )
+                                  }
+                                  className={`block w-full cursor-default rounded-xl border px-3 py-2.5 text-left text-sm transition focus:outline-none focus:ring-2 focus:ring-confirmed/25 ${
                                     activeQuote === item.quote
                                       ? 'border-confirmed bg-surface shadow-sm'
                                       : 'border-transparent bg-surface/75 hover:border-confirmed/35'
@@ -864,7 +993,7 @@ export default function ReviewPage({
                                   <span className="mt-1 block text-xs leading-5 text-muted">
                                     “{item.quote}”
                                   </span>
-                                </button>
+                                </div>
                               ))}
                             </div>
                           ) : (
@@ -882,11 +1011,22 @@ export default function ReviewPage({
                           {analysis.unclear_items.length > 0 ? (
                             <div className="space-y-2">
                               {analysis.unclear_items.map((item) => (
-                                <button
+                                <div
                                   key={`${item.vague_phrase}-${item.why_unclear}`}
-                                  type="button"
-                                  onClick={() => toggleQuote(item.vague_phrase)}
-                                  className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
+                                  tabIndex={0}
+                                  onMouseEnter={() => setActiveQuote(item.vague_phrase)}
+                                  onMouseLeave={() =>
+                                    setActiveQuote((current) =>
+                                      current === item.vague_phrase ? null : current,
+                                    )
+                                  }
+                                  onFocus={() => setActiveQuote(item.vague_phrase)}
+                                  onBlur={() =>
+                                    setActiveQuote((current) =>
+                                      current === item.vague_phrase ? null : current,
+                                    )
+                                  }
+                                  className={`block w-full cursor-default rounded-xl border px-3 py-2.5 text-left text-sm transition focus:outline-none focus:ring-2 focus:ring-unclear/25 ${
                                     activeQuote === item.vague_phrase
                                       ? 'border-unclear bg-surface shadow-sm'
                                       : 'border-transparent bg-surface/75 hover:border-unclear/35'
@@ -902,7 +1042,7 @@ export default function ReviewPage({
                                     <span className="font-semibold text-missing">Risk:</span>{' '}
                                     {item.project_specific_risk}
                                   </p>
-                                </button>
+                                </div>
                               ))}
                             </div>
                           ) : (
@@ -1011,47 +1151,81 @@ export default function ReviewPage({
                     {activeTab === 'questions' && (
                       <div className="space-y-2.5">
                         {analysis.client_questions.length > 0 ? (
-                          analysis.client_questions.map((question, index) => {
-                            const copyTarget = `question-${index}`
-                            return (
-                              <div
-                                key={question.question}
-                                className="flex items-start gap-3 rounded-xl border border-line bg-paper/60 px-4 py-3"
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-soft/70 px-3 py-2">
+                              <button
+                                type="button"
+                                onClick={toggleAllQuestions}
+                                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal"
                               >
-                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">
-                                  {index + 1}
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span
-                                      className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority]}`}
-                                    >
-                                      {question.priority}
-                                    </span>
-                                  </div>
-                                  <p className="mt-1.5 text-sm leading-6 text-ink">
-                                    {question.question}
-                                  </p>
-                                  <p className="mt-1 text-[11px] leading-5 text-muted">
-                                    Resolves: {question.resolves}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => copyToClipboard(copyTarget, question.question)}
-                                  aria-label={`Copy question ${index + 1}`}
-                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal hover:text-teal"
+                                {allQuestionsSelected ? 'Clear all' : 'Select all'}
+                              </button>
+                              <span className="text-[11px] font-semibold text-muted">
+                                {selectedQuestions.size} of {clientQuestions.length} selected
+                              </span>
+                            </div>
+
+                            {analysis.client_questions.map((question, index) => {
+                              const copyTarget = `question-${index}`
+                              const selected = selectedQuestions.has(index)
+                              return (
+                                <div
+                                  key={question.question}
+                                  className={`flex items-start gap-3 rounded-xl border px-4 py-3 transition ${
+                                    selected
+                                      ? 'border-teal/35 bg-teal-tint/45'
+                                      : 'border-line bg-paper/60'
+                                  }`}
                                 >
-                                  {copiedTarget === copyTarget ? (
-                                    <Check size={13} weight="bold" />
-                                  ) : (
-                                    <Copy size={13} />
-                                  )}
-                                  {copiedTarget === copyTarget ? 'Copied' : 'Copy'}
-                                </button>
-                              </div>
-                            )
-                          })
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleQuestionSelection(index)}
+                                    aria-pressed={selected}
+                                    aria-label={`${selected ? 'Unselect' : 'Select'} question ${index + 1}`}
+                                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition ${
+                                      selected
+                                        ? 'bg-teal-solid text-white ring-2 ring-teal/25'
+                                        : 'bg-primary text-white hover:bg-primary/85'
+                                    }`}
+                                  >
+                                    {selected ? (
+                                      <Check size={13} weight="bold" />
+                                    ) : (
+                                      index + 1
+                                    )}
+                                  </button>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span
+                                        className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${priorityStyles[question.priority]}`}
+                                      >
+                                        {question.priority}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1.5 text-sm leading-6 text-ink">
+                                      {question.question}
+                                    </p>
+                                    <p className="mt-1 text-[11px] leading-5 text-muted">
+                                      Resolves: {question.resolves}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyToClipboard(copyTarget, question.question)}
+                                    aria-label={`Copy question ${index + 1}`}
+                                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-bold text-strong transition hover:border-teal hover:text-teal"
+                                  >
+                                    {copiedTarget === copyTarget ? (
+                                      <Check size={13} weight="bold" />
+                                    ) : (
+                                      <Copy size={13} />
+                                    )}
+                                    {copiedTarget === copyTarget ? 'Copied' : 'Copy'}
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </>
                         ) : (
                           <p className="rounded-xl border border-line bg-paper/60 p-4 text-sm leading-6 text-muted">
                             No follow-up questions were generated for this message.
@@ -1066,6 +1240,16 @@ export default function ReviewPage({
           </div>
         </div>
       </div>
+
+      {hasResult && (
+        <ShareReviewDialog
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          sessionId={sessionId}
+          projectName={projectTitle}
+          analysis={analysis}
+        />
+      )}
     </section>
   )
 }

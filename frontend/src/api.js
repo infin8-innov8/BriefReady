@@ -126,6 +126,41 @@ export async function deleteReviewSession(sessionId) {
 }
 
 // ---------------------------------------------------------------------------
+// Shareable client review links (public token, snapshot + submitted response)
+// ---------------------------------------------------------------------------
+
+export async function createClientReviewLink({ sessionId, projectName, analysis }) {
+  const payload = await apiFetch('/api/client-reviews/', {
+    method: 'POST',
+    body: {
+      sessionId,
+      projectName,
+      analysis,
+    },
+  })
+  return payload.review
+}
+
+export async function getClientReviewLink(token) {
+  const payload = await apiFetch(`/api/client-reviews/${encodeURIComponent(token)}/`, {
+    auth: false,
+  })
+  return payload.review
+}
+
+export async function submitClientReview(token, response) {
+  const payload = await apiFetch(
+    `/api/client-reviews/${encodeURIComponent(token)}/submit/`,
+    {
+      method: 'POST',
+      body: response,
+      auth: false,
+    },
+  )
+  return payload.review
+}
+
+// ---------------------------------------------------------------------------
 // Permanent named chats (PostgreSQL, scoped to the signed-in account)
 // ---------------------------------------------------------------------------
 

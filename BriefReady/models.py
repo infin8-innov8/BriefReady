@@ -93,6 +93,51 @@ class SavedAnalysis(models.Model):
         ]
 
 
+def generate_client_review_token():
+    return secrets.token_urlsafe(32)
+
+
+class ClientReviewLink(models.Model):
+    STATUS_PENDING = 'pending'
+    STATUS_APPROVED = 'approved'
+    STATUS_CHANGES_REQUESTED = 'changes_requested'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'Pending'),
+        (STATUS_APPROVED, 'Approved'),
+        (STATUS_CHANGES_REQUESTED, 'Changes requested'),
+    ]
+
+    token = models.CharField(
+        max_length=64,
+        unique=True,
+        editable=False,
+        default=generate_client_review_token,
+    )
+    session_id = models.UUIDField(unique=True, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='client_review_links',
+        null=True,
+        blank=True,
+    )
+    project_name = models.CharField(max_length=120, blank=True, default='')
+    analysis = models.JSONField(default=dict)
+    response = models.JSONField(default=dict, blank=True)
+    status = models.CharField(
+        max_length=24,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
 class EmailOTP(models.Model):
     PURPOSE_SIGNUP = 'signup'
     PURPOSE_LOGIN = 'login'

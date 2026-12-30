@@ -1,0 +1,14 @@
+.venv*
+.frontendcode
+frontend
+.neon
+.vercel
+logs
+documentation
+*.log
+.env*
+db.sqlite3
+.git
+__pycache__
+*.pyc
+staticfiles

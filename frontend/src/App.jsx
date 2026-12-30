@@ -35,6 +35,7 @@ import {
 } from './components/Doodles'
 import InteractiveDemo from './components/InteractiveDemo'
 import AuthDialog from './components/AuthDialog'
+import ClientReviewPage from './components/ClientReviewPage'
 import ReviewPage from './components/ReviewPage'
 import StartPage from './components/StartPage'
 import ThemeToggle from './components/ThemeToggle'
@@ -53,11 +54,19 @@ const REVIEW_SESSION_KEY = 'briefready_review_session_id'
 const LEGACY_REVIEW_MESSAGES_KEY = 'briefready_review_messages'
 const LEGACY_REQUEST_TEXT_KEY = 'briefready_request_text'
 
-// Map clean URL paths to the three client-side views.
+// Map clean URL paths to the client-side views.
 function getRoute(pathname = window.location.pathname) {
   const path = pathname.replace(/\/+$/, '')
   if (path === '/start') return 'start'
   if (path === '/review') return 'review'
+  const clientReviewMatch = path.match(/^\/review\/([^/]+)$/)
+  if (clientReviewMatch) {
+    try {
+      return { name: 'clientReview', token: decodeURIComponent(clientReviewMatch[1]) }
+    } catch {
+      return 'home'
+    }
+  }
   return 'home'
 }
 
@@ -99,9 +108,10 @@ function cleanChatName(value) {
 }
 
 function defaultChatNameFromMessages(value) {
-  const firstText = Array.isArray(value)
-    ? value.find((message) => typeof message?.text === 'string' && message.text.trim())?.text
-    : ''
+  const firstMessage = Array.isArray(value)
+    ? value.find((message) => typeof message?.text === 'string' && message.text.trim())
+    : null
+  const firstText = typeof firstMessage?.text === 'string' ? firstMessage.text : ''
   const collapsed = firstText.split(/\s+/).join(' ')
   if (collapsed.length <= MAX_CHAT_NAME_LENGTH) return collapsed
   return `${collapsed.slice(0, MAX_CHAT_NAME_LENGTH - 1).trimEnd()}…`
@@ -207,6 +217,7 @@ function App() {
   const [route, setRoute] = useState(() => getRoute())
   const [messages, setMessages] = useState([])
   const [chatName, setChatName] = useState('')
+  const [projectNameIsAuto, setProjectNameIsAuto] = useState(true)
   const [analysisRecord, setAnalysisRecord] = useState(null)
   const [sessionId, setSessionId] = useState(() => readReviewSessionId())
   const [sessionReady, setSessionReady] = useState(false)
@@ -402,9 +413,16 @@ function App() {
 
       if (!active) return
       if (!hasLocalActivityRef.current) {
+        const initialDefaultName = defaultChatNameFromMessages(initialMessages)
+        const initialAiName = cleanChatName(initialAnalysis?.analysis?.project_name)
         setSessionId(hydratedSessionId)
         setMessages(initialMessages)
         setChatName(initialName)
+        setProjectNameIsAuto(
+          !cleanChatName(initialName) ||
+            initialName === initialDefaultName ||
+            (Boolean(initialAiName) && initialName === initialAiName),
+        )
         setAnalysisRecord(initialAnalysis)
         setAutosaveStatus(initialMessages.length ? 'saved' : 'idle')
       }
@@ -428,6 +446,12 @@ function App() {
   useEffect(() => {
     if (route !== 'home') window.scrollTo({ top: 0, behavior: 'auto' })
   }, [route])
+
+  useEffect(() => {
+    const aiName = cleanChatName(analysisRecord?.analysis?.project_name)
+    if (!sessionReady || !projectNameIsAuto || !aiName) return
+    setChatName((current) => (current === aiName ? current : aiName))
+  }, [analysisRecord, projectNameIsAuto, sessionReady])
 
   function goTo(path, hash = '') {
     const url = hash ? `${path}#${hash}` : path
@@ -463,6 +487,7 @@ function App() {
     setAutosaveError('')
     setMessages([firstMessage])
     setChatName(defaultChatNameFromMessages([firstMessage]))
+    setProjectNameIsAuto(true)
     setAnalysisRecord(null)
     setAutosaveStatus('saving')
     setSessionReady(true)
@@ -474,12 +499,20 @@ function App() {
     const nextMessages = sanitizeStoredMessages(chat.messages)
     if (!nextMessages.length) return
     if (chat.sessionId !== sessionId) flushCurrentChat()
+    const nextAnalysis = buildAnalysisRecord(chat.analysis, chat.analysisText)
+    const nextName = cleanChatName(chat.name) || defaultChatNameFromMessages(nextMessages)
+    const nextAiName = cleanChatName(nextAnalysis?.analysis?.project_name)
     hasLocalActivityRef.current = true
     setSessionId(chat.sessionId)
     storeReviewSessionId(chat.sessionId)
     setMessages(nextMessages)
-    setChatName(cleanChatName(chat.name) || defaultChatNameFromMessages(nextMessages))
-    setAnalysisRecord(buildAnalysisRecord(chat.analysis, chat.analysisText))
+    setChatName(nextName)
+    setProjectNameIsAuto(
+      !cleanChatName(chat.name) ||
+        nextName === defaultChatNameFromMessages(nextMessages) ||
+        (Boolean(nextAiName) && nextName === nextAiName),
+    )
+    setAnalysisRecord(nextAnalysis)
     setSessionError('')
     setAutosaveError('')
     setAutosaveStatus('saved')
@@ -501,9 +534,11 @@ function App() {
     )
   }
 
-  function handleChatNameChange(value) {
+  function handleChatNameChange(value, isAuto = false) {
     hasLocalActivityRef.current = true
-    setChatName(typeof value === 'string' ? value.slice(0, MAX_CHAT_NAME_LENGTH) : '')
+    const cleaned = typeof value === 'string' ? value.slice(0, MAX_CHAT_NAME_LENGTH) : ''
+    setChatName(cleaned)
+    setProjectNameIsAuto(Boolean(isAuto) || !cleaned.trim())
   }
 
   function handleStartNew() {
@@ -513,6 +548,7 @@ function App() {
     removeReviewSessionId()
     setMessages([])
     setChatName('')
+    setProjectNameIsAuto(true)
     setAnalysisRecord(null)
     setSessionError('')
     setAutosaveError('')
@@ -542,6 +578,8 @@ function App() {
     clearUser()
     setUser(null)
   }
+
+  const isClientReview = typeof route === 'object' && route?.name === 'clientReview'
 
   const activeGuestChat = useMemo(() => {
     if (!sessionId || !messages.length) return null
@@ -590,43 +628,54 @@ function App() {
             </span>
           </a>
 
-          <div className="hidden items-center gap-8 lg:flex">
-            {navLinks.map((link) => (
-              <a
-                key={link.href}
-                href={`/${link.href}`}
-                onClick={(event) => {
-                  event.preventDefault()
-                  goToSection(link.href.slice(1))
-                }}
-                className="text-sm font-semibold text-muted transition-colors hover:text-strong"
-              >
-                {link.label}
-              </a>
-            ))}
-          </div>
+          {!isClientReview && (
+            <div className="hidden items-center gap-8 lg:flex">
+              {navLinks.map((link) => (
+                <a
+                  key={link.href}
+                  href={`/${link.href}`}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    goToSection(link.href.slice(1))
+                  }}
+                  className="text-sm font-semibold text-muted transition-colors hover:text-strong"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 sm:gap-3">
-            <ThemeToggle />
-            <UserMenu
-              user={user}
-              onOpenAuth={openAuth}
-              onSignOut={handleSignOut}
-              onNewBrief={handleStartNew}
-            />
-            <button
-              type="button"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface/80 text-strong lg:hidden"
-              aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {menuOpen ? <X size={22} weight="bold" /> : <List size={22} weight="bold" />}
-            </button>
+            {isClientReview ? (
+              <span className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-surface/80 px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.15em] text-teal">
+                <ShieldCheck size={14} weight="fill" />
+                Client review
+              </span>
+            ) : (
+              <>
+                <ThemeToggle />
+                <UserMenu
+                  user={user}
+                  onOpenAuth={openAuth}
+                  onSignOut={handleSignOut}
+                  onNewBrief={handleStartNew}
+                />
+                <button
+                  type="button"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface/80 text-strong lg:hidden"
+                  aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((open) => !open)}
+                >
+                  {menuOpen ? <X size={22} weight="bold" /> : <List size={22} weight="bold" />}
+                </button>
+              </>
+            )}
           </div>
         </nav>
 
-        {menuOpen && (
+        {menuOpen && !isClientReview && (
           <div className="border-t border-line bg-paper/95 px-5 py-5 backdrop-blur-xl lg:hidden">
             <div className="flex flex-col gap-1">
               {navLinks.map((link) => (
@@ -661,6 +710,7 @@ function App() {
           />
         ) : route === 'review' ? (
           <ReviewPage
+            sessionId={sessionId}
             messages={messages}
             sessionReady={sessionReady}
             sessionError={sessionError}
@@ -676,6 +726,8 @@ function App() {
             onAnalysisChange={handleAnalysisChange}
             onStartNew={handleStartNew}
           />
+        ) : isClientReview ? (
+          <ClientReviewPage token={route.token} />
         ) : (
           <>
         {/* HERO */}
@@ -1469,7 +1521,7 @@ function App() {
       </main>
 
       {/* FOOTER */}
-      {route !== 'review' && (
+      {route !== 'review' && !isClientReview && (
       <footer className="bg-navy-deep pb-8 pt-16 text-white">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
           <div className="grid gap-10 lg:grid-cols-[1.05fr_0.65fr_1.2fr]">

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Check, Copy, ArrowClockwise } from '@phosphor-icons/react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowClockwise, Check, Copy, Cursor } from '@phosphor-icons/react'
 import { samples, priorityStyles } from '../data/samples'
 
 const tabs = [
@@ -8,6 +8,8 @@ const tabs = [
   { id: 'checklist', label: 'Checklist' },
   { id: 'questions', label: 'Questions' },
 ]
+
+const AUTO_TOUR_INTERVAL = 2800
 
 function MessageWithHighlight({ text, quote }) {
   if (!quote) return text
@@ -51,22 +53,128 @@ function buildCopyText(tab, sample) {
 export default function InteractiveDemo() {
   const [sampleIndex, setSampleIndex] = useState(0)
   const [activeTab, setActiveTab] = useState('review')
-  const [activeQuote, setActiveQuote] = useState(null)
+  const [hoverQuote, setHoverQuote] = useState(null)
+  const [pinnedQuote, setPinnedQuote] = useState(null)
+  const [autoQuote, setAutoQuote] = useState(null)
+  const [autoPointId, setAutoPointId] = useState(null)
+  const [pointer, setPointer] = useState({ x: 0, y: 0, ready: false })
+  const [tourPaused, setTourPaused] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState(false)
   const [copied, setCopied] = useState(false)
+  const panelRef = useRef(null)
 
   const sample = samples[sampleIndex]
+  const activeQuote = hoverQuote || pinnedQuote || (activeTab === 'review' ? autoQuote : null)
+
+  const findings = useMemo(
+    () => [
+      ...sample.confirmed.map((item, index) => ({
+        id: `confirmed-${index}`,
+        quote: item.quote,
+      })),
+      ...sample.unclear.map((item, index) => ({
+        id: `unclear-${index}`,
+        quote: item.quote,
+      })),
+    ],
+    [sample],
+  )
+
+  const tourActive =
+    activeTab === 'review' &&
+    !reducedMotion &&
+    !hoverQuote &&
+    !pinnedQuote &&
+    !tourPaused &&
+    findings.length > 0
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!media) return undefined
+    const update = () => setReducedMotion(media.matches)
+    update()
+    media.addEventListener?.('change', update)
+    return () => media.removeEventListener?.('change', update)
+  }, [])
+
+  useEffect(() => {
+    if (!tourActive) return undefined
+    let step = -1
+    const advance = () => {
+      step = (step + 1) % findings.length
+      const next = findings[step]
+      setAutoQuote(next.quote)
+      setAutoPointId(next.id)
+    }
+    const kickoff = window.setTimeout(advance, 500)
+    const interval = window.setInterval(advance, AUTO_TOUR_INTERVAL)
+    return () => {
+      window.clearTimeout(kickoff)
+      window.clearInterval(interval)
+    }
+  }, [tourActive, findings, sampleIndex])
+
+  useEffect(() => {
+    if (!autoPointId || activeTab !== 'review' || hoverQuote || pinnedQuote) return undefined
+    const panel = panelRef.current
+    if (!panel) return undefined
+    let frame
+    function placePointer() {
+      const target = panel.querySelector(`[data-finding-id="${autoPointId}"]`)
+      if (!target) return
+      const panelRect = panel.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      setPointer({
+        x: targetRect.right - panelRect.left - 4,
+        y: targetRect.top - panelRect.top + 6,
+        ready: true,
+      })
+    }
+    frame = window.requestAnimationFrame(placePointer)
+    const settle = window.setTimeout(placePointer, 380)
+    window.addEventListener('resize', placePointer)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(settle)
+      window.removeEventListener('resize', placePointer)
+    }
+  }, [autoPointId, autoQuote, activeTab, sampleIndex, hoverQuote, pinnedQuote])
+
+  const showPointer = Boolean(
+    tourActive && autoPointId && pointer.ready && activeQuote === autoQuote,
+  )
+
+  function resetTourState() {
+    setHoverQuote(null)
+    setPinnedQuote(null)
+    setAutoQuote(null)
+    setAutoPointId(null)
+    setPointer((current) => ({ ...current, ready: false }))
+  }
 
   function nextSample() {
     setSampleIndex((current) => (current + 1) % samples.length)
-    setActiveQuote(null)
+    resetTourState()
     setActiveTab('review')
     setCopied(false)
   }
 
   function selectTab(tab) {
     setActiveTab(tab)
-    setActiveQuote(null)
+    resetTourState()
     setCopied(false)
+  }
+
+  function handleFindingEnter(quote) {
+    setHoverQuote(quote)
+  }
+
+  function handleFindingLeave(quote) {
+    setHoverQuote((current) => (current === quote ? null : current))
+  }
+
+  function handleFindingClick(quote) {
+    setPinnedQuote((current) => (current === quote ? null : quote))
   }
 
   async function handleCopy() {
@@ -89,7 +197,23 @@ export default function InteractiveDemo() {
             Live sample preview
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!reducedMotion && (
+            <button
+              type="button"
+              onClick={() => setTourPaused((paused) => !paused)}
+              aria-pressed={!tourPaused}
+              title={tourPaused ? 'Resume the automatic pointer tour' : 'Pause the automatic pointer tour'}
+              className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-bold text-muted ring-1 ring-line transition hover:text-teal hover:ring-teal/40"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  tourPaused ? 'bg-muted/50' : 'bg-teal status-pulse'
+                }`}
+              />
+              {tourPaused ? 'Resume auto tour' : 'Auto tour on'}
+            </button>
+          )}
           <span className="rounded-full bg-surface px-3 py-1 text-xs font-semibold text-strong ring-1 ring-line">
             {sample.tag}
           </span>
@@ -127,9 +251,11 @@ export default function InteractiveDemo() {
               <button
                 key={item.quote}
                 type="button"
-                onMouseEnter={() => setActiveQuote(item.quote)}
-                onMouseLeave={() => setActiveQuote(null)}
-                onClick={() => setActiveQuote(item.quote)}
+                onMouseEnter={() => handleFindingEnter(item.quote)}
+                onMouseLeave={() => handleFindingLeave(item.quote)}
+                onFocus={() => handleFindingEnter(item.quote)}
+                onBlur={() => handleFindingLeave(item.quote)}
+                onClick={() => handleFindingClick(item.quote)}
                 aria-pressed={activeQuote === item.quote}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold text-unclear transition hover:-translate-y-0.5 ${
                   activeQuote === item.quote
@@ -144,12 +270,21 @@ export default function InteractiveDemo() {
 
           <p className="mt-5 flex items-start gap-2 text-xs leading-5 text-muted">
             <span className="mt-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-teal" />
-            Click any Confirmed or Unclear item to highlight its exact words in the client’s
-            message. This demo runs locally in your browser.
+            Hover or click any finding to trace its exact words in the client’s message. The
+            automatic pointer shows how it works — this demo runs locally in your browser.
           </p>
         </div>
 
-        <div className="p-5 sm:p-7">
+        <div ref={panelRef} className="relative p-5 sm:p-7">
+          <div
+            aria-hidden="true"
+            className={`demo-pointer ${showPointer ? 'is-visible' : ''}`}
+            style={{ left: pointer.x, top: pointer.y }}
+          >
+            <span className="demo-pointer-ring" />
+            <Cursor size={24} weight="fill" className="relative text-teal drop-shadow-sm" />
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5 rounded-xl bg-soft p-1.5">
               {tabs.map((tab) => (
@@ -187,15 +322,21 @@ export default function InteractiveDemo() {
                     Confirmed · {sample.confirmed.length}
                   </p>
                   <div className="space-y-2">
-                    {sample.confirmed.map((item) => (
+                    {sample.confirmed.map((item, index) => (
                       <button
                         key={item.label}
                         type="button"
-                        onClick={() => setActiveQuote(item.quote)}
-                        className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
+                        data-finding-id={`confirmed-${index}`}
+                        onMouseEnter={() => handleFindingEnter(item.quote)}
+                        onMouseLeave={() => handleFindingLeave(item.quote)}
+                        onFocus={() => handleFindingEnter(item.quote)}
+                        onBlur={() => handleFindingLeave(item.quote)}
+                        onClick={() => handleFindingClick(item.quote)}
+                        aria-pressed={activeQuote === item.quote}
+                        className={`demo-finding block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                           activeQuote === item.quote
                             ? 'border-confirmed bg-surface shadow-sm'
-                            : 'border-transparent bg-surface/75 hover:border-confirmed/35'
+                            : 'border-transparent bg-surface/75 hover:border-confirmed/35 hover:shadow-sm'
                         }`}
                       >
                         <span className="font-semibold text-strong">{item.label}:</span>{' '}
@@ -211,15 +352,21 @@ export default function InteractiveDemo() {
                     Unclear · {sample.unclear.length}
                   </p>
                   <div className="space-y-2">
-                    {sample.unclear.map((item) => (
+                    {sample.unclear.map((item, index) => (
                       <button
                         key={item.label}
                         type="button"
-                        onClick={() => setActiveQuote(item.quote)}
-                        className={`block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
+                        data-finding-id={`unclear-${index}`}
+                        onMouseEnter={() => handleFindingEnter(item.quote)}
+                        onMouseLeave={() => handleFindingLeave(item.quote)}
+                        onFocus={() => handleFindingEnter(item.quote)}
+                        onBlur={() => handleFindingLeave(item.quote)}
+                        onClick={() => handleFindingClick(item.quote)}
+                        aria-pressed={activeQuote === item.quote}
+                        className={`demo-finding block w-full rounded-xl border px-3 py-2.5 text-left text-sm transition ${
                           activeQuote === item.quote
                             ? 'border-unclear bg-surface shadow-sm'
-                            : 'border-transparent bg-surface/75 hover:border-unclear/35'
+                            : 'border-transparent bg-surface/75 hover:border-unclear/35 hover:shadow-sm'
                         }`}
                       >
                         <p>

@@ -421,6 +421,138 @@
   box-shadow: 0 0 0 2px rgba(227, 180, 90, 0.18);
 }
 
+.demo-finding {
+  transition:
+    border-color 0.25s ease,
+    background-color 0.25s ease,
+    box-shadow 0.25s ease,
+    transform 0.25s ease;
+}
+
+.demo-finding:hover {
+  transform: translateY(-1px);
+}
+
+.demo-pointer {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-2px, -2px) scale(0.85);
+  transition:
+    left 0.55s cubic-bezier(0.2, 0.7, 0.2, 1),
+    top 0.55s cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 0.25s ease,
+    transform 0.25s ease;
+}
+
+.demo-pointer.is-visible {
+  opacity: 1;
+  transform: translate(0, 0) scale(1);
+}
+
+.demo-pointer-ring {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  height: 20px;
+  width: 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(31, 122, 140, 0.45);
+  animation: demoPointerRing 1.9s ease-out infinite;
+}
+
+.dark .demo-pointer-ring {
+  border-color: rgba(100, 204, 216, 0.5);
+}
+
+@keyframes demoPointerRing {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+/* First-time final approval tour */
+.approval-tour-target {
+  position: relative;
+  animation: approvalTourGlow 2.1s ease-out infinite;
+}
+
+.approval-tour-target::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  border: 2px solid rgba(31, 122, 140, 0.35);
+  pointer-events: none;
+  animation: approvalTourRing 2.1s ease-out infinite;
+}
+
+@keyframes approvalTourGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(31, 122, 140, 0.35),
+      0 8px 20px -10px rgba(31, 122, 140, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 0 8px rgba(31, 122, 140, 0),
+      0 10px 24px -10px rgba(31, 122, 140, 0.6);
+  }
+}
+
+@keyframes approvalTourRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.approval-tour-card {
+  animation: approvalTourCardIn 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transform-origin: top right;
+}
+
+@keyframes approvalTourCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.approval-tour-pointer {
+  position: absolute;
+  right: 30px;
+  top: -28px;
+  color: var(--color-teal);
+  filter: drop-shadow(0 4px 8px rgba(16, 38, 61, 0.18));
+  animation: approvalTourPoint 1.5s ease-in-out infinite;
+}
+
+@keyframes approvalTourPoint {
+  0%,
+  100% {
+    transform: translateY(4px) rotate(-8deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(-8deg);
+  }
+}
+
 .tab-panel-enter {
   animation: tabEnter 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
 }

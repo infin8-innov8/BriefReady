@@ -56,6 +56,18 @@ def env_list(name, *, allow_empty=False):
     return [item.strip() for item in value.split(',') if item.strip()]
 
 
+def env_optional_bool(name, default=False):
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    normalized = value.strip().lower()
+    if normalized not in {'1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'}:
+        raise ImproperlyConfigured(
+            f'Environment variable {name} must be a boolean value.'
+        )
+    return normalized in {'1', 'true', 'yes', 'on'}
+
+
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = env_required('SECRET_KEY')
 
@@ -276,8 +288,14 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 AUTH_TOKEN_TTL_DAYS = env_int('AUTH_TOKEN_TTL_DAYS')
 
 # Email OTP delivery
-
-EMAIL_BACKEND = env_required('EMAIL_BACKEND')
+# OTP_TO_TERMINAL=true prints OTP emails in the server console for local testing.
+# OTP_TO_TERMINAL=false sends them using EMAIL_BACKEND (SMTP).
+OTP_TO_TERMINAL = env_optional_bool('OTP_TO_TERMINAL', default=False)
+EMAIL_BACKEND = (
+    'django.core.mail.backends.console.EmailBackend'
+    if OTP_TO_TERMINAL
+    else env_required('EMAIL_BACKEND')
+)
 EMAIL_HOST = env_required('EMAIL_HOST')
 EMAIL_PORT = env_int('EMAIL_PORT')
 EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS')

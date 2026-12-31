@@ -276,7 +276,7 @@ npm run preview
 | **PostgreSQL** | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_SSLMODE` | Use `prefer` locally and `require` on Neon |
 | **NVIDIA NIM** | `LLM_API_KEY`, `LLM_API_BASE_URL`, `LLM_MODEL`, `LLM_ENABLE_THINKING` | `LLM_ENABLE_THINKING` is boolean; input is capped at 7,000 characters |
 | **Redis & Celery** | `REVIEW_REDIS_URL`, `REVIEW_SESSION_TTL_SECONDS`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `AUTH_TOKEN_TTL_DAYS` | Review timelines use a 24-hour TTL (`86400` seconds); production Celery uses `vercel://` / `vercel-runtime-cache://` |
-| **Email & OTP** | `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL`, `EMAIL_TIMEOUT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`, `OTP_TTL_SECONDS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_ATTEMPTS` | Use a Gmail app password for SMTP; typical values are 600s TTL, 60s cooldown, and 5 attempts |
+| **Email & OTP** | `OTP_TO_TERMINAL`, `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL`, `EMAIL_TIMEOUT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`, `OTP_TTL_SECONDS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_ATTEMPTS` | Set `OTP_TO_TERMINAL=true` to print codes in the terminal for local dev (`false` uses SMTP with a Gmail app password); typical OTP values are 600s TTL, 60s cooldown, and 5 attempts |
 | **Logging** | `LOG_LEVEL`, `LOG_FILE` | Use `/tmp/briefready.log` on Vercel; `logs/briefready.log` works locally |
 | **Frontend** | `VITE_API_URL` | Leave blank in local dev to default to `http://127.0.0.1:8000`; set to the deployed backend URL in production |
 

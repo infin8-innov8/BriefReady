@@ -908,6 +908,7 @@ def _serialize_client_review(link):
     return {
         'token': link.token,
         'path': f'/review/{link.token}',
+        'url': f"{settings.FRONTEND_URL.rstrip('/')}/review/{link.token}",
         'projectName': link.project_name,
         'analysis': link.analysis if isinstance(link.analysis, dict) else {},
         'status': link.status,
@@ -1031,6 +1032,10 @@ def client_reviews(request):
         return _error('notifyOnResponse must be true or false.', 400)
 
     _, user = _resolve_auth(request)
+    if notify_value is True and user is None:
+        return _error('Sign in to receive email notifications for client responses.', 401)
+    if user is None:
+        notify_value = False
     revise_requested = payload.get('revise') is True
     link = ClientReviewLink.objects.filter(session_id=session_id).first()
     created = False
@@ -1043,7 +1048,9 @@ def client_reviews(request):
                 'project_name': project_name,
                 'analysis': analysis,
             }
-            if notify_value is not None:
+            if user is None:
+                create_kwargs['notify_on_response'] = False
+            elif notify_value is not None:
                 create_kwargs['notify_on_response'] = notify_value
             link = ClientReviewLink.objects.create(**create_kwargs)
             created = True
@@ -1054,7 +1061,9 @@ def client_reviews(request):
     elif link.status == ClientReviewLink.STATUS_PENDING:
         link.project_name = project_name
         link.analysis = analysis
-        if notify_value is not None:
+        if user is None:
+            link.notify_on_response = False
+        elif notify_value is not None:
             link.notify_on_response = notify_value
         if user is not None and link.user_id is None:
             link.user = user
@@ -1085,7 +1094,9 @@ def client_reviews(request):
         link.response = {}
         link.status = ClientReviewLink.STATUS_PENDING
         link.submitted_at = None
-        if notify_value is not None:
+        if user is None:
+            link.notify_on_response = False
+        elif notify_value is not None:
             link.notify_on_response = notify_value
         if user is not None and link.user_id is None:
             link.user = user
@@ -1127,6 +1138,11 @@ def client_review_detail(request, token):
     if request.method == 'GET':
         return _json_response({'review': _serialize_client_review(link)})
 
+    user, auth_error = _auth_required(request)
+    if auth_error:
+        return auth_error
+    if link.user_id is not None and link.user_id != user.id:
+        return _error('You do not have permission to change this notification setting.', 403)
     payload, error_response = _parse_json_body(request)
     if error_response:
         return error_response
@@ -1136,7 +1152,9 @@ def client_review_detail(request, token):
     if link.status != ClientReviewLink.STATUS_PENDING:
         return _error('This approval request is no longer waiting for a response.', 409)
     link.notify_on_response = notify_value
-    link.save(update_fields=['notify_on_response', 'updated_at'])
+    if link.user_id is None:
+        link.user = user
+    link.save(update_fields=['notify_on_response', 'user', 'updated_at'])
     logger.info(
         'Client review notify setting updated link_id=%s notify=%s',
         link.id,

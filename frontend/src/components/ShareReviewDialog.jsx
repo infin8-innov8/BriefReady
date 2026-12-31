@@ -31,6 +31,11 @@ const APPROVED_EXPORT_FORMATS = [
   { format: 'txt', label: 'Plain text', extension: '.txt' },
 ]
 
+function buildReviewUrl(review) {
+  if (review?.url) return review.url
+  return `${window.location.origin}${review?.path || ''}`
+}
+
 function buildGreeting(projectName, url) {
   const name = String(projectName || '').trim() || 'this project'
   return `Hi,
@@ -78,6 +83,7 @@ export default function ShareReviewDialog({
   projectName,
   analysis,
   onReviewChange,
+  isSignedIn = false,
 }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -123,7 +129,7 @@ export default function ShareReviewDialog({
         setGreeting(
           buildGreeting(
             created.projectName || projectName,
-            `${window.location.origin}${created.path}`,
+            buildReviewUrl(created),
           ),
         )
       })
@@ -159,7 +165,7 @@ export default function ShareReviewDialog({
 
   if (!open) return null
 
-  const shareUrl = review ? `${window.location.origin}${review.path}` : ''
+  const shareUrl = review ? buildReviewUrl(review) : ''
   const isPending = review?.status === 'pending'
   const isCancelled = review?.status === 'cancelled'
   const submitted = Boolean(review && !isPending && !isCancelled)
@@ -225,7 +231,7 @@ export default function ShareReviewDialog({
       setGreeting(
         buildGreeting(
           revised.projectName || projectName,
-          `${window.location.origin}${revised.path}`,
+          buildReviewUrl(revised),
         ),
       )
       setExportMenuOpen(false)
@@ -260,7 +266,7 @@ export default function ShareReviewDialog({
 
   async function handleNotifyChange(event) {
     const nextValue = event.target.checked
-    if (!review?.token || notifySaving) return
+    if (!isSignedIn || !review?.token || notifySaving) return
     const previousValue = review.notifyOnResponse
     setReview((current) => (current ? { ...current, notifyOnResponse: nextValue } : current))
     setNotifySaving(true)
@@ -362,7 +368,7 @@ export default function ShareReviewDialog({
                       setGreeting(
                         buildGreeting(
                           created.projectName || projectName,
-                          `${window.location.origin}${created.path}`,
+                          buildReviewUrl(created),
                         ),
                       )
                     })
@@ -641,21 +647,48 @@ export default function ShareReviewDialog({
                 </div>
               ) : (
                 <div className="space-y-3 rounded-2xl border border-line bg-paper/70 p-4">
-                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3.5 transition hover:border-teal/40">
+                  <label
+                    className={`flex items-start gap-3 rounded-xl border border-line p-3.5 transition ${
+                      isSignedIn
+                        ? 'cursor-pointer bg-surface hover:border-teal/40'
+                        : 'cursor-not-allowed bg-paper/60 opacity-60'
+                    }`}
+                    title={
+                      isSignedIn
+                        ? undefined
+                        : 'Sign in to enable email notifications for client responses.'
+                    }
+                  >
                     <input
                       type="checkbox"
-                      checked={review.notifyOnResponse !== false}
+                      checked={isSignedIn && review.notifyOnResponse !== false}
                       onChange={handleNotifyChange}
-                      disabled={notifySaving}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-teal-solid)] disabled:cursor-wait"
+                      disabled={!isSignedIn || notifySaving}
+                      className={`mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-teal-solid)] ${
+                        !isSignedIn
+                          ? 'cursor-not-allowed'
+                          : notifySaving
+                            ? 'cursor-wait'
+                            : 'cursor-pointer'
+                      }`}
                     />
                     <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-strong">
-                        <EnvelopeSimple size={14} weight="bold" className="text-teal" />
+                      <span
+                        className={`flex items-center gap-1.5 text-xs font-bold ${
+                          isSignedIn ? 'text-strong' : 'text-muted'
+                        }`}
+                      >
+                        <EnvelopeSimple
+                          size={14}
+                          weight="bold"
+                          className={isSignedIn ? 'text-teal' : 'text-muted'}
+                        />
                         Email me when the client responds
                       </span>
                       <span className="mt-0.5 block text-[11px] leading-5 text-muted">
-                        Get notified when they approve, request changes, or reject this scope.
+                        {isSignedIn
+                          ? 'Get notified when they approve, request changes, or reject this scope.'
+                          : 'Sign in to get notified when they approve, request changes, or reject this scope.'}
                       </span>
                       {notifyError && (
                         <span className="mt-1 block text-[11px] font-semibold text-missing">

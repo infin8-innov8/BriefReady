@@ -7,7 +7,9 @@ import {
   CheckCircle,
   Clock,
   Copy,
+  CursorClick,
   DownloadSimple,
+  HandPointing,
   LockKey,
   PencilSimple,
   Plus,
@@ -35,6 +37,24 @@ const tabs = [
 ]
 
 const MAX_TOTAL_CHARS = MAX_REQUEST_CHARS
+const APPROVAL_TOUR_STORAGE_KEY = 'briefready_approval_tour_seen_v1'
+
+function hasSeenApprovalTour() {
+  try {
+    return window.localStorage.getItem(APPROVAL_TOUR_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markApprovalTourSeen() {
+  try {
+    window.localStorage.setItem(APPROVAL_TOUR_STORAGE_KEY, '1')
+  } catch {
+    // Storage can be unavailable in private or restricted browser modes.
+  }
+}
+
 const EXPORT_FORMATS = [
   { format: 'pdf', label: 'PDF', extension: '.pdf' },
   { format: 'md', label: 'Markdown', extension: '.md' },
@@ -290,6 +310,8 @@ export default function ReviewPage({
   const [exportError, setExportError] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
   const [approvalStatus, setApprovalStatus] = useState(null)
+  const [approvalStatusLoaded, setApprovalStatusLoaded] = useState(false)
+  const [showApprovalTour, setShowApprovalTour] = useState(false)
   const exportMenuRef = useRef(null)
   const messagesScrollRef = useRef(null)
 
@@ -315,6 +337,7 @@ export default function ReviewPage({
   useEffect(() => {
     if (!hasResult || !sessionId) {
       setApprovalStatus(null)
+      setApprovalStatusLoaded(false)
       return undefined
     }
     let active = true
@@ -324,6 +347,8 @@ export default function ReviewPage({
         if (active) setApprovalStatus(latest?.status || null)
       } catch {
         // A status lookup failure should never interrupt the review workspace.
+      } finally {
+        if (active) setApprovalStatusLoaded(true)
       }
     }
     loadApprovalStatus()
@@ -564,6 +589,53 @@ export default function ReviewPage({
   const showStaleError = Boolean(analysis) && Boolean(error) && !loading
   const ApprovalIcon = approvalButton.Icon
 
+  const briefProgress = useMemo(() => {
+    if (!analysis) return { total: 0, cleared: 0 }
+    const rows = getDraftBriefRows(analysis.draft_brief)
+    return {
+      total: rows.length,
+      cleared: rows.filter((row) => !row.pending).length,
+    }
+  }, [analysis])
+  const briefMostlyCleared =
+    briefProgress.total > 0 && briefProgress.cleared / briefProgress.total >= 0.75
+
+  function dismissApprovalTour() {
+    markApprovalTourSeen()
+    setShowApprovalTour(false)
+  }
+
+  function openApprovalDialog() {
+    markApprovalTourSeen()
+    setShowApprovalTour(false)
+    setShareOpen(true)
+  }
+
+  useEffect(() => {
+    if (!hasResult || !analysis || hasSeenApprovalTour()) {
+      setShowApprovalTour(false)
+      return undefined
+    }
+    if (loading || isUpdating || !briefMostlyCleared || !approvalStatusLoaded) {
+      setShowApprovalTour(false)
+      return undefined
+    }
+    if (approvalStatus !== null) {
+      setShowApprovalTour(false)
+      return undefined
+    }
+    const timer = window.setTimeout(() => setShowApprovalTour(true), 900)
+    return () => window.clearTimeout(timer)
+  }, [
+    hasResult,
+    analysis,
+    loading,
+    isUpdating,
+    briefMostlyCleared,
+    approvalStatusLoaded,
+    approvalStatus,
+  ])
+
   if (!sessionReady) {
     return (
       <section className="relative overflow-hidden pb-20 pt-28 sm:pt-32">
@@ -657,20 +729,86 @@ export default function ReviewPage({
 
           <div className="flex flex-wrap items-center gap-2">
             {hasResult && (
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                disabled={isUpdating}
-                title={
-                  isUpdating
-                    ? 'Wait for the updated review before updating the approval status.'
-                    : approvalButton.title
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${approvalButton.tone}`}
-              >
-                <ApprovalIcon size={14} weight={approvalButton.iconWeight} />
-                {approvalButton.label}
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={openApprovalDialog}
+                  disabled={isUpdating}
+                  title={
+                    isUpdating
+                      ? 'Wait for the updated review before updating the approval status.'
+                      : approvalButton.title
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${approvalButton.tone} ${
+                    showApprovalTour ? 'approval-tour-target' : ''
+                  }`}
+                >
+                  <ApprovalIcon size={14} weight={approvalButton.iconWeight} />
+                  {approvalButton.label}
+                </button>
+
+                {showApprovalTour && (
+                  <div
+                    role="dialog"
+                    aria-label="Try the final approval request"
+                    className="approval-tour-card absolute left-0 top-full z-40 mt-4 w-[min(23rem,calc(100vw-2.5rem))] rounded-2xl border border-teal/30 bg-surface p-4 text-left shadow-2xl sm:left-auto sm:right-0"
+                  >
+                    <span className="approval-tour-pointer" aria-hidden="true">
+                      <CursorClick size={24} weight="fill" />
+                    </span>
+
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal/10 text-teal">
+                          <HandPointing size={18} weight="fill" />
+                        </span>
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-teal">
+                            Final approval request
+                          </p>
+                          <p className="mt-1 text-sm font-bold leading-5 text-strong">
+                            Your draft brief is ready to send
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={dismissApprovalTour}
+                        aria-label="Dismiss final approval tip"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-soft hover:text-strong"
+                      >
+                        <X size={14} weight="bold" />
+                      </button>
+                    </div>
+
+                    <p className="mt-3 text-xs leading-5 text-muted">
+                      Share this final scope with your client through a private link. They can{' '}
+                      <span className="font-semibold text-strong">approve</span>,{' '}
+                      <span className="font-semibold text-strong">request changes</span>, or{' '}
+                      <span className="font-semibold text-strong">reject</span> — and their
+                      decision appears right here.
+                    </p>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openApprovalDialog}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-teal-solid px-4 py-2 text-xs font-bold text-white transition hover:bg-teal"
+                      >
+                        <ShareNetwork size={14} weight="bold" />
+                        Try final approval
+                      </button>
+                      <button
+                        type="button"
+                        onClick={dismissApprovalTour}
+                        className="rounded-full px-3 py-2 text-xs font-bold text-muted transition hover:bg-soft hover:text-strong"
+                      >
+                        Maybe later
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             <span
               role="status"
@@ -1396,6 +1534,7 @@ export default function ReviewPage({
           projectName={projectTitle}
           analysis={analysis}
           onReviewChange={(nextReview) => setApprovalStatus(nextReview?.status || null)}
+          isSignedIn={Boolean(user)}
         />
       )}
     </section>

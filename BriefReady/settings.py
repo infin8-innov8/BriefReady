@@ -83,6 +83,7 @@ CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS', allow_empty=True)
 INSTALLED_APPS = [
     'corsheaders',
     'BriefReady',
+    'calendar_app',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',

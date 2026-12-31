@@ -1,7 +1,7 @@
 """URL configuration for the BriefReady project."""
 
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 from . import views
 
@@ -43,4 +43,5 @@ urlpatterns = [
     ),
     path('api/analyze/', views.analyze_request, name='analyze_request'),
     path('api/analyze/<str:task_id>/', views.analyze_status, name='analyze_status'),
+    path('api/calendar/', include('calendar_app.urls')),
 ]

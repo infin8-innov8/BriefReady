@@ -26,6 +26,9 @@ import { writeClipboardText } from '../clipboard'
 import { MAX_CHAT_NAME_CHARS, MAX_REQUEST_CHARS } from '../constants'
 import { priorityStyles } from '../data/samples'
 import { downloadChecklist, downloadDraftBrief, getDraftBriefRows } from '../draftBrief'
+import { sortQuestionsByPriority } from '../questionPriority'
+import { useCaptchaConfig } from '../captcha'
+import CaptchaWidget from './CaptchaWidget'
 import ShareReviewDialog from './ShareReviewDialog'
 
 // The tabs map directly to the structured sections returned by /api/analyze/.
@@ -132,7 +135,7 @@ function buildTabCopyText(tab, analysis) {
       .join('\n')
   }
   if (tab === 'questions') {
-    return analysis.client_questions
+    return sortQuestionsByPriority(analysis.client_questions)
       .map((question, index) => `${index + 1}. ${question.question}`)
       .join('\n')
   }
@@ -274,6 +277,8 @@ export default function ReviewPage({
   sessionReady,
   sessionError,
   user,
+  captchaToken = '',
+  onCaptchaTokenChange,
   chatName,
   analysisRecord,
   autosaveStatus,
@@ -298,6 +303,8 @@ export default function ReviewPage({
   const [loading, setLoading] = useState(Boolean(hasMessages) && !analysisMatches)
   const [error, setError] = useState('')
   const [retryNonce, setRetryNonce] = useState(0)
+  const { config: captchaConfig, error: captchaConfigError } = useCaptchaConfig()
+  const captchaRequired = !user && captchaConfig?.enabled === true
   const [activeTab, setActiveTab] = useState('review')
   const [activeQuote, setActiveQuote] = useState(null)
   const [copiedTarget, setCopiedTarget] = useState(null)
@@ -315,9 +322,7 @@ export default function ReviewPage({
   const exportMenuRef = useRef(null)
   const messagesScrollRef = useRef(null)
 
-  const clientQuestions = Array.isArray(analysis?.client_questions)
-    ? analysis.client_questions
-    : []
+  const clientQuestions = sortQuestionsByPriority(analysis?.client_questions)
   const allQuestionsSelected =
     clientQuestions.length > 0 && selectedQuestions.size === clientQuestions.length
   const projectTitle = String(
@@ -374,7 +379,7 @@ export default function ReviewPage({
       } catch {
         // Keep the last known status until the next poll or focus.
       }
-    }, 25000)
+    }, 10000)
     return () => window.clearInterval(timer)
   }, [hasResult, sessionId, approvalStatus])
 
@@ -441,19 +446,33 @@ export default function ReviewPage({
       setError('')
       return undefined
     }
+    if (!user && !captchaConfig) {
+      setLoading(!captchaConfigError)
+      setError(captchaConfigError || '')
+      return undefined
+    }
+    if (captchaRequired && !captchaToken) {
+      setLoading(false)
+      setError('Complete the security check to run this review.')
+      return undefined
+    }
 
     let active = true
     setLoading(true)
     setError('')
 
-    analyzeClientRequest(combinedText)
+    analyzeClientRequest(combinedText, {
+      captchaToken: captchaRequired ? captchaToken : undefined,
+    })
       .then((result) => {
         if (!active) return
+        if (!user) onCaptchaTokenChange?.('')
         onAnalysisChange({ text: combinedText, analysis: result })
         setLoading(false)
       })
       .catch((requestError) => {
         if (!active) return
+        if (!user) onCaptchaTokenChange?.('')
         setError(
           requestError?.message ||
             'The analysis service could not complete this request. Please try again.',
@@ -464,7 +483,19 @@ export default function ReviewPage({
     return () => {
       active = false
     }
-  }, [combinedText, hasMessages, analysisMatches, retryNonce, onAnalysisChange])
+  }, [
+    combinedText,
+    hasMessages,
+    analysisMatches,
+    retryNonce,
+    user,
+    captchaToken,
+    captchaConfig,
+    captchaConfigError,
+    captchaRequired,
+    onAnalysisChange,
+    onCaptchaTokenChange,
+  ])
 
   async function copyToClipboard(target, text) {
     const copied = await writeClipboardText(text)
@@ -587,6 +618,8 @@ export default function ReviewPage({
   const showInitialLoading = !analysis && loading
   const showBlockingError = !analysis && Boolean(error) && !loading
   const showStaleError = Boolean(analysis) && Boolean(error) && !loading
+  const showGuestCaptcha =
+    captchaRequired && hasMessages && !analysisMatches && !loading && !captchaToken
   const ApprovalIcon = approvalButton.Icon
 
   const briefProgress = useMemo(() => {
@@ -867,7 +900,7 @@ export default function ReviewPage({
                 count: analysis.missing_decisions_and_doubts.length,
                 dot: 'bg-missing',
               },
-              { label: 'Questions', count: analysis.client_questions.length, dot: 'bg-teal' },
+              { label: 'Questions', count: clientQuestions.length, dot: 'bg-teal' },
             ].map((item) => (
               <span
                 key={item.label}
@@ -1049,14 +1082,27 @@ export default function ReviewPage({
                   Analysis could not complete.
                 </h2>
                 <p className="mt-3 text-sm leading-6 text-muted">{error}</p>
-                <button
-                  type="button"
-                  onClick={() => setRetryNonce((value) => value + 1)}
-                  className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
-                >
-                  <ArrowClockwise size={17} weight="bold" />
-                  Try again
-                </button>
+                {showGuestCaptcha ? (
+                  <div className="mt-5">
+                    <CaptchaWidget
+                      action="start_review"
+                      onTokenChange={(token) => {
+                        if (!token) return
+                        onCaptchaTokenChange?.(token)
+                        setError('')
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((value) => value + 1)}
+                    className="mt-5 inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-hover"
+                  >
+                    <ArrowClockwise size={17} weight="bold" />
+                    Try again
+                  </button>
+                )}
               </div>
             )}
 
@@ -1079,14 +1125,29 @@ export default function ReviewPage({
                   <WarningCircle size={16} className="mt-0.5 shrink-0" />
                   Could not update the review: {error}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setRetryNonce((value) => value + 1)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[11px] font-bold text-strong ring-1 ring-line transition hover:ring-teal/40"
-                >
-                  <ArrowClockwise size={13} weight="bold" />
-                  Try again
-                </button>
+                {!showGuestCaptcha && (
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((value) => value + 1)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[11px] font-bold text-strong ring-1 ring-line transition hover:ring-teal/40"
+                  >
+                    <ArrowClockwise size={13} weight="bold" />
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showGuestCaptcha && hasResult && (
+              <div className="mb-3 rounded-2xl border border-teal/25 bg-surface px-4 py-3.5 soft-shadow">
+                <CaptchaWidget
+                  action="start_review"
+                  onTokenChange={(token) => {
+                    if (!token) return
+                    onCaptchaTokenChange?.(token)
+                    setError('')
+                  }}
+                />
               </div>
             )}
 
@@ -1429,7 +1490,7 @@ export default function ReviewPage({
 
                     {activeTab === 'questions' && (
                       <div className="space-y-2.5">
-                        {analysis.client_questions.length > 0 ? (
+                        {clientQuestions.length > 0 ? (
                           <>
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-soft/70 px-3 py-2">
                               <button
@@ -1444,7 +1505,7 @@ export default function ReviewPage({
                               </span>
                             </div>
 
-                            {analysis.client_questions.map((question, index) => {
+                            {clientQuestions.map((question, index) => {
                               const copyTarget = `question-${index}`
                               const selected = selectedQuestions.has(index)
                               return (

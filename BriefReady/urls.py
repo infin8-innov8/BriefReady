@@ -13,6 +13,7 @@ urlpatterns = [
     path('health/', views.health_check, name='health_slash'),
     path('v1/models', views.models_list, name='models_list'),
     path('v1/models/', views.models_list, name='models_list_slash'),
+    path('api/captcha/config/', views.captcha_config, name='captcha_config'),
     path('api/auth/register/', views.register, name='register'),
     path('api/auth/login/', views.login, name='login'),
     path('api/auth/me/', views.me, name='me'),

@@ -258,6 +258,19 @@ CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS', allow_empty=True)
 CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1):\d+$']
 
 
+# Self-hosted Cap CAPTCHA (capd widget endpoint and server-side secret)
+
+CAP_API_ENDPOINT = os.getenv('CAP_API_ENDPOINT', '').strip()
+CAP_SECRET_KEY = os.getenv('CAP_SECRET_KEY', '').strip()
+if bool(CAP_API_ENDPOINT) != bool(CAP_SECRET_KEY):
+    raise ImproperlyConfigured(
+        'CAP_API_ENDPOINT and CAP_SECRET_KEY must be set together.'
+    )
+if CAP_API_ENDPOINT and not CAP_API_ENDPOINT.endswith('/'):
+    CAP_API_ENDPOINT = CAP_API_ENDPOINT + '/'
+CAP_VERIFY_TIMEOUT_SECONDS = 8
+
+
 # BriefReady analysis API
 
 LLM_API_KEY = env_required('LLM_API_KEY').strip()

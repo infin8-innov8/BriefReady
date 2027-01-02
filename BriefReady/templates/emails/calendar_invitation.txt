@@ -1,0 +1,19 @@
+Hi {{ name }},
+
+{{ inviter_label }} added you as {{ role_phrase }} to the BriefReady calendar {{ calendar_name }}.
+
+{% if calendar_description %}Calendar details: {{ calendar_description }}
+
+{% endif %}Access: {{ role_label }}
+{{ role_scope }}
+
+Accept your invitation:
+{{ invite_url }}
+
+{% if account_exists %}Sign in with your existing BriefReady account for {{ recipient_email }} to accept.{% else %}Create your BriefReady account with {{ recipient_email }} to accept.{% endif %} This invitation is only valid for that email address.
+
+See you in the workspace,
+The BriefReady team
+
+You're receiving this email because {{ inviter_label }} invited this address to a calendar on BriefReady.
+© {{ year }} BriefReady. All rights reserved.

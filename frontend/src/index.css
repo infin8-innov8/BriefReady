@@ -630,3 +630,35 @@
 .dark .review-scroll::-webkit-scrollbar-thumb {
   background: rgba(180, 207, 230, 0.24);
 }
+
+@layer components {
+  .field {
+    @apply w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-strong outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15 disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted;
+  }
+}
+
+/* Self-hosted Cap CAPTCHA widget */
+.captcha-widget-wrap {
+  width: 100%;
+  max-width: 320px;
+}
+
+.captcha-widget-wrap cap-widget {
+  display: block;
+  width: 100%;
+  --cap-widget-width: 100%;
+  --cap-border-radius: 12px;
+  --cap-border-color: var(--color-line);
+  --cap-font: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --cap-spinner-color: var(--color-teal);
+  --cap-spinner-background-color: var(--color-soft);
+  --cap-troubleshoot-color: var(--color-teal);
+  --cap-focus-ring: #4ca3c4;
+}
+
+.dark .captcha-widget-wrap cap-widget {
+  --cap-spinner-color: #64ccd8;
+  --cap-spinner-background-color: #0e1728;
+  --cap-troubleshoot-color: #64ccd8;
+  --cap-focus-ring: #6cc7de;
+}

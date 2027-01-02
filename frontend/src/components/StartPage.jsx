@@ -26,9 +26,11 @@ import {
   saveRequestToAccount,
   trashChat,
 } from '../api'
+import { useCaptchaConfig } from '../captcha'
 import { MAX_REQUEST_CHARS } from '../constants'
 import { samples } from '../data/samples'
 import { UnderlineScribble } from './Doodles'
+import CaptchaWidget from './CaptchaWidget'
 import HoldToDeleteButton from './HoldToDeleteButton'
 
 const MAX_CHARS = MAX_REQUEST_CHARS
@@ -72,7 +74,10 @@ export default function StartPage({
   const [chatActionError, setChatActionError] = useState('')
   const [busyChatId, setBusyChatId] = useState('')
   const [trashRefresh, setTrashRefresh] = useState(0)
+  const [captchaToken, setCaptchaToken] = useState('')
+  const { config: captchaConfig } = useCaptchaConfig()
   const textareaRef = useRef(null)
+  const captchaRequired = !user && captchaConfig?.enabled === true
 
   useEffect(() => {
     setSaved(false)
@@ -81,6 +86,7 @@ export default function StartPage({
 
   useEffect(() => {
     setSaved(false)
+    setCaptchaToken('')
   }, [user?.email])
 
   useEffect(() => {
@@ -259,8 +265,16 @@ export default function StartPage({
       textareaRef.current?.focus()
       return
     }
+    if (!user && !captchaConfig) {
+      setError('Security check is still loading. Please wait a moment and try again.')
+      return
+    }
+    if (captchaRequired && !captchaToken) {
+      setError('Complete the security check before reviewing the request.')
+      return
+    }
     setError('')
-    onReviewRequest(text.trim())
+    onReviewRequest(text.trim(), captchaRequired ? captchaToken : '')
   }
 
   // Draft saving requires a real backend account and persists in PostgreSQL.
@@ -386,6 +400,18 @@ export default function StartPage({
                   ))}
                 </div>
               </div>
+
+              {!user && captchaConfig?.enabled !== false && (
+                <div className="mt-5">
+                  <CaptchaWidget
+                    action="start_review"
+                    onTokenChange={(token) => {
+                      setCaptchaToken(token)
+                      if (error && token) setError('')
+                    }}
+                  />
+                </div>
+              )}
 
               <div className="mt-6 flex flex-col gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
                 <button

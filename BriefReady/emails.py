@@ -12,15 +12,40 @@ from django.utils.html import escape
 
 logger = logging.getLogger(__name__)
 
-WELCOME_LOGO_PATH = (
+BRAND_LOGO_PATH = (
     Path(__file__).resolve().parent / 'static' / 'emails' / 'briefready-logo.png'
 )
-WELCOME_LOGO_CID = 'briefready-logo'
+BRAND_LOGO_CID = 'briefready-logo'
 WELCOME_SUBJECT = 'Welcome to BriefReady — your account is ready'
 
 
 def _display_name(user):
     return (user.first_name or '').strip() or 'there'
+
+
+def _attach_inline_logo(message):
+    """Attach the brand logo for inline display only, never as a file attachment."""
+    logo = MIMEImage(BRAND_LOGO_PATH.read_bytes(), _subtype='png')
+    logo.add_header('Content-ID', f'<{BRAND_LOGO_CID}>')
+    # No filename parameter: Gmail otherwise displays the inline image as a
+    # downloadable attachment beneath the message body.
+    logo.add_header('Content-Disposition', 'inline')
+    message.attach(logo)
+
+
+def _branded_message(subject, text_body, html_body, recipient):
+    message = EmailMultiAlternatives(
+        subject,
+        text_body,
+        settings.DEFAULT_FROM_EMAIL,
+        [recipient],
+    )
+    # Inline CID image in a multipart/related message so the logo appears even
+    # when the recipient's mail client blocks remote images.
+    message.mixed_subtype = 'related'
+    message.attach_alternative(html_body, 'text/html')
+    _attach_inline_logo(message)
+    return message
 
 
 def send_welcome_email(user):
@@ -32,29 +57,142 @@ def send_welcome_email(user):
     }
     text_body = render_to_string('emails/welcome.txt', context)
     html_body = render_to_string('emails/welcome.html', context)
-
-    message = EmailMultiAlternatives(
-        WELCOME_SUBJECT,
-        text_body,
-        settings.DEFAULT_FROM_EMAIL,
-        [user.email],
-    )
-    # Inline CID image in a multipart/related message so the logo appears even
-    # when the recipient's mail client blocks remote images.
-    message.mixed_subtype = 'related'
-    message.attach_alternative(html_body, 'text/html')
-
-    logo = MIMEImage(WELCOME_LOGO_PATH.read_bytes(), _subtype='png')
-    logo.add_header('Content-ID', f'<{WELCOME_LOGO_CID}>')
-    logo.add_header(
-        'Content-Disposition',
-        'inline',
-        filename='briefready-logo.png',
-    )
-    message.attach(logo)
-
+    message = _branded_message(WELCOME_SUBJECT, text_body, html_body, user.email)
     message.send(fail_silently=False)
     logger.info('Welcome email sent user_id=%s', user.id)
+
+
+def _recipient_name(membership):
+    if membership.user_id and membership.user is not None:
+        return (membership.user.first_name or '').strip() or 'there'
+    from django.contrib.auth import get_user_model
+
+    account = (
+        get_user_model()
+        .objects.filter(email__iexact=membership.email)
+        .only('first_name')
+        .first()
+    )
+    return ((account.first_name or '').strip() if account else '') or 'there'
+
+
+def send_calendar_invitation_email(membership, invited_by=None):
+    """Email a calendar invitation with the branded inline logo."""
+    from django.contrib.auth import get_user_model
+
+    calendar = membership.calendar
+    inviter = invited_by or membership.invited_by
+    inviter_name = (
+        (inviter.get_full_name().strip() if inviter is not None else '')
+        or (inviter.email.strip() if inviter is not None and inviter.email else '')
+        or 'A teammate'
+    )
+    inviter_email = (inviter.email or '').strip() if inviter is not None else ''
+    inviter_label = (
+        f'{inviter_name} ({inviter_email})'
+        if inviter_email and inviter_email.lower() != inviter_name.lower()
+        else inviter_name
+    )
+    role_label = membership.get_role_display()
+    role_phrase = (
+        'an editor' if membership.role == membership.ROLE_EDITOR else 'a viewer'
+    )
+    role_scope = (
+        'As an editor, you can create and update events on this calendar.'
+        if membership.role == membership.ROLE_EDITOR
+        else 'As a viewer, you can see this calendar and its events.'
+    )
+    invite_url = (
+        f"{settings.FRONTEND_URL.rstrip('/')}/calendar/invite/{membership.invite_token}"
+    )
+    account_exists = (
+        get_user_model()
+        .objects.filter(email__iexact=membership.email, is_active=True)
+        .exists()
+    )
+    context = {
+        'name': _recipient_name(membership),
+        'calendar_name': calendar.name,
+        'calendar_description': (calendar.description or '').strip(),
+        'inviter_name': inviter_name,
+        'inviter_email': inviter_email,
+        'inviter_label': inviter_label,
+        'role_label': role_label,
+        'role_phrase': role_phrase,
+        'role_scope': role_scope,
+        'recipient_email': membership.email,
+        'account_exists': account_exists,
+        'invite_url': invite_url,
+        'year': timezone.now().year,
+    }
+    subject = f'{inviter_label} added you as {role_phrase} to {calendar.name} on BriefReady'
+    text_body = render_to_string('emails/calendar_invitation.txt', context)
+    html_body = render_to_string('emails/calendar_invitation.html', context)
+    message = _branded_message(subject, text_body, html_body, membership.email)
+    message.send(fail_silently=False)
+    logger.info(
+        'Calendar invitation email sent membership_id=%s calendar_id=%s',
+        membership.id,
+        calendar.id,
+    )
+
+
+def send_calendar_invitation_response_email(membership, action, responded_by=None):
+    """Notify the calendar host when an invited user accepts or declines."""
+    calendar = membership.calendar
+    recipient = membership.invited_by or getattr(calendar, 'owner', None)
+    if recipient is None or not (recipient.email or '').strip():
+        logger.info(
+            'Calendar invitation response email skipped: no recipient membership_id=%s',
+            membership.id,
+        )
+        return False
+    if action not in {'accepted', 'declined'}:
+        return False
+
+    responder = responded_by or membership.user
+    responder_name = ''
+    responder_email = (membership.email or '').strip()
+    if responder is not None:
+        responder_name = (
+            responder.get_full_name().strip()
+            or (responder.first_name or '').strip()
+        )
+        responder_email = (responder.email or responder_email).strip()
+    responder_label = (
+        f'{responder_name} ({responder_email})'
+        if responder_name and responder_email and responder_name.lower() != responder_email.lower()
+        else responder_name or responder_email or 'An invited teammate'
+    )
+    role_phrase = (
+        'an editor' if membership.role == membership.ROLE_EDITOR else 'a viewer'
+    )
+    calendar_url = f"{settings.FRONTEND_URL.rstrip('/')}/calendar"
+    context = {
+        'host_name': _display_name(recipient),
+        'responder_label': responder_label,
+        'calendar_name': calendar.name,
+        'role_phrase': role_phrase,
+        'action': action,
+        'calendar_url': calendar_url,
+        'year': timezone.now().year,
+    }
+    if action == 'accepted':
+        subject = f'{responder_label} accepted your invitation to {calendar.name}'
+    else:
+        subject = f'{responder_label} declined your invitation to {calendar.name}'
+    text_body = render_to_string('emails/calendar_invitation_response.txt', context)
+    html_body = render_to_string('emails/calendar_invitation_response.html', context)
+    message = _branded_message(subject, text_body, html_body, recipient.email)
+    message.send(fail_silently=False)
+    logger.info(
+        'Calendar invitation response email sent membership_id=%s calendar_id=%s action=%s recipient_id=%s',
+        membership.id,
+        calendar.id,
+        action,
+        recipient.id,
+    )
+    return True
 
 
 CLIENT_REVIEW_STATUS_LABELS = {

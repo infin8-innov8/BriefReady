@@ -41,3 +41,33 @@ def analyze_request_task(self, text):
         len(analysis['missing_decisions_and_doubts']),
     )
     return {'ok': True, 'analysis': analysis}
+
+
+@shared_task(name='BriefReady.notify_client_review_status')
+def notify_client_review_status_task(link_id):
+    """Send the client-review status email after the response is stored."""
+    from .emails import send_client_review_status_email
+    from .models import ClientReviewLink
+
+    try:
+        link = ClientReviewLink.objects.select_related('user').get(pk=link_id)
+    except ClientReviewLink.DoesNotExist:
+        logger.warning('Client review status email skipped: link_id=%s not found', link_id)
+        return {'ok': False, 'error': 'not_found'}
+    try:
+        sent = send_client_review_status_email(link)
+    except Exception:
+        logger.exception(
+            'Client review status email failed link_id=%s user_id=%s status=%s',
+            link.id,
+            link.user_id,
+            link.status,
+        )
+        return {'ok': False, 'error': 'email_failed'}
+    logger.info(
+        'Client review status email task finished link_id=%s status=%s sent=%s',
+        link.id,
+        link.status,
+        bool(sent),
+    )
+    return {'ok': True, 'sent': bool(sent)}

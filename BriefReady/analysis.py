@@ -161,6 +161,7 @@ MISSING_CATEGORY_MAP = {
 }
 
 PRIORITY_MAP = {'high': 'High', 'medium': 'Medium', 'low': 'Low'}
+PRIORITY_RANK = {'High': 0, 'Medium': 1, 'Low': 2}
 
 _MONTHS_PATTERN = (
     r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|'
@@ -480,8 +481,11 @@ def _normalize_analysis(data, message):
             continue
         questions.append(candidate)
         seen_questions.add(question.lower())
-        if len(questions) >= 10:
-            break
+
+    # Always present questions from most to least urgent, keeping the model's
+    # order within each priority band.
+    questions.sort(key=lambda item: PRIORITY_RANK[item['priority']])
+    questions = questions[:10]
 
     analysis = {
         'project_name': project_name,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowClockwise,
   ArrowSquareOut,
@@ -17,10 +17,13 @@ import {
   cancelClientReviewLink,
   createClientReviewLink,
   getClientReviewLink,
+  getClientReviewStatus,
   updateClientReviewNotification,
 } from '../api'
+import { useCaptchaConfig } from '../captcha'
 import { writeClipboardText } from '../clipboard'
 import { downloadApprovedBrief } from '../draftBrief'
+import CaptchaWidget from './CaptchaWidget'
 import { ClientReviewSummary } from './ClientReviewSummary'
 import HoldToDeleteButton from './HoldToDeleteButton'
 
@@ -63,6 +66,19 @@ function statusTone(status) {
   return 'border-line bg-soft text-muted'
 }
 
+function stableStringify(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`
+  }
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(',')}}`
+  }
+  return JSON.stringify(value ?? null)
+}
+
 function formatHistoryDate(isoDate) {
   if (!isoDate) return ''
   const date = new Date(isoDate)
@@ -86,13 +102,12 @@ export default function ShareReviewDialog({
   isSignedIn = false,
 }) {
   const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const [review, setReview] = useState(null)
   const [greeting, setGreeting] = useState('')
   const [copiedTarget, setCopiedTarget] = useState(null)
   const [copyError, setCopyError] = useState('')
-  const [refreshing, setRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState('')
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [exportingFormat, setExportingFormat] = useState(null)
   const [exportError, setExportError] = useState('')
@@ -102,14 +117,35 @@ export default function ShareReviewDialog({
   const [cancelError, setCancelError] = useState('')
   const [notifySaving, setNotifySaving] = useState(false)
   const [notifyError, setNotifyError] = useState('')
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const { config: captchaConfig, error: captchaConfigError } = useCaptchaConfig()
+  const captchaRequired = !isSignedIn && captchaConfig?.enabled !== false
+  const captchaConfigPending = !isSignedIn && !captchaConfig && !captchaConfigError
+  const onReviewChangeRef = useRef(onReviewChange)
+  const reviewRef = useRef(review)
+
+  useEffect(() => {
+    onReviewChangeRef.current = onReviewChange
+  }, [onReviewChange])
+
+  useEffect(() => {
+    reviewRef.current = review
+  }, [review])
+
+  function resetCaptcha() {
+    setCaptchaToken('')
+    setCaptchaResetKey((value) => value + 1)
+  }
 
   useEffect(() => {
     if (!open) return undefined
     let active = true
     setLoading(true)
+    setCreating(false)
     setError('')
     setCopyError('')
-    setRefreshError('')
     setExportMenuOpen(false)
     setExportError('')
     setReviseError('')
@@ -119,35 +155,86 @@ export default function ShareReviewDialog({
     setNotifySaving(false)
     setNotifyError('')
     setCopiedTarget(null)
+    setCaptchaToken('')
+    setCaptchaResetKey((value) => value + 1)
     setReview(null)
 
-    createClientReviewLink({ sessionId, projectName, analysis })
-      .then((created) => {
+    if (captchaConfigPending) {
+      return () => {
+        active = false
+      }
+    }
+
+    async function loadReview() {
+      try {
+        if (captchaRequired) {
+          // Guests can still open an existing approval link without re-verifying.
+          // CAPTCHA is only enforced when a new request is created or revised.
+          const existing = await getClientReviewStatus(sessionId)
+          if (!active) return
+          if (!existing) {
+            setReview(null)
+            return
+          }
+          if (existing.status !== 'pending') {
+            setReview(existing)
+            onReviewChangeRef.current?.(existing)
+            setGreeting(
+              buildGreeting(existing.projectName || projectName, buildReviewUrl(existing)),
+            )
+            return
+          }
+          const refreshed = await createClientReviewLink({
+            sessionId,
+            projectName,
+            analysis,
+          })
+          if (!active) return
+          setReview(refreshed)
+          onReviewChangeRef.current?.(refreshed)
+          setGreeting(
+            buildGreeting(refreshed.projectName || projectName, buildReviewUrl(refreshed)),
+          )
+          return
+        }
+
+        const created = await createClientReviewLink({
+          sessionId,
+          projectName,
+          analysis,
+        })
         if (!active) return
         setReview(created)
-        onReviewChange?.(created)
+        onReviewChangeRef.current?.(created)
         setGreeting(
-          buildGreeting(
-            created.projectName || projectName,
-            buildReviewUrl(created),
-          ),
+          buildGreeting(created.projectName || projectName, buildReviewUrl(created)),
         )
-      })
-      .catch((requestError) => {
+      } catch (requestError) {
         if (!active) return
         setError(
           requestError?.message ||
             'Could not create a final approval link. Please try again.',
         )
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false)
-      })
+      }
+    }
+
+    loadReview()
 
     return () => {
       active = false
     }
-  }, [open, sessionId])
+  }, [
+    open,
+    sessionId,
+    isSignedIn,
+    captchaConfig,
+    captchaConfigError,
+    captchaConfigPending,
+    captchaRequired,
+    retryNonce,
+  ])
 
   useEffect(() => {
     if (!open) return undefined
@@ -163,6 +250,56 @@ export default function ShareReviewDialog({
     }
   }, [open, onClose])
 
+  // Automatically pick up the client's response while the dialog is open.
+  // Polling is paused while the tab is hidden and stops as soon as the link
+  // leaves the pending state.
+  useEffect(() => {
+    if (!open || !review?.token || review.status !== 'pending') return undefined
+    let active = true
+    let inFlight = false
+
+    async function pollStatus() {
+      if (!active || inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        const latest = await getClientReviewLink(review.token)
+        if (!active) return
+        const current = reviewRef.current
+        if (!current || current.token !== latest?.token) return
+        if (
+          current.status === latest.status &&
+          current.updatedAt === latest.updatedAt &&
+          current.submittedAt === latest.submittedAt
+        ) {
+          return
+        }
+        reviewRef.current = latest
+        setReview(latest)
+        onReviewChangeRef.current?.(latest)
+      } catch {
+        // Keep the last known state; the next automatic poll will retry.
+      } finally {
+        inFlight = false
+      }
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') pollStatus()
+    }
+
+    const timer = window.setInterval(pollStatus, 4000)
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('focus', pollStatus)
+    pollStatus()
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('focus', pollStatus)
+    }
+  }, [open, review?.token, review?.status])
+
   if (!open) return null
 
   const shareUrl = review ? buildReviewUrl(review) : ''
@@ -173,7 +310,7 @@ export default function ShareReviewDialog({
   const scopeChanged = Boolean(
     review &&
       (review.projectName !== (projectName || '') ||
-        JSON.stringify(review.analysis || {}) !== JSON.stringify(analysis || {})),
+        stableStringify(review.analysis || {}) !== stableStringify(analysis || {})),
   )
   const canRevise = Boolean(
     review && ((submitted && scopeChanged) || isCancelled) && !revising,
@@ -216,6 +353,10 @@ export default function ShareReviewDialog({
 
   async function handleRevise() {
     if (!review || revising) return
+    if (captchaRequired && !captchaToken) {
+      setReviseError('Complete the security check before creating a new request.')
+      return
+    }
     setRevising(true)
     setReviseError('')
     try {
@@ -225,9 +366,10 @@ export default function ShareReviewDialog({
         analysis,
         revise: true,
         notifyOnResponse: review.notifyOnResponse ?? true,
+        captchaToken: captchaRequired ? captchaToken : undefined,
       })
       setReview(revised)
-      onReviewChange?.(revised)
+      onReviewChangeRef.current?.(revised)
       setGreeting(
         buildGreeting(
           revised.projectName || projectName,
@@ -236,12 +378,46 @@ export default function ShareReviewDialog({
       )
       setExportMenuOpen(false)
       setExportError('')
+      if (captchaRequired) resetCaptcha()
     } catch (requestError) {
       setReviseError(
         requestError?.message || 'Could not create a new review link. Please try again.',
       )
+      if (captchaRequired) resetCaptcha()
     } finally {
       setRevising(false)
+    }
+  }
+
+  async function handleCreateApprovalRequest() {
+    if (creating || loading) return
+    if (captchaRequired && !captchaToken) {
+      setError('Complete the security check before requesting final approval.')
+      return
+    }
+    setCreating(true)
+    setError('')
+    try {
+      const created = await createClientReviewLink({
+        sessionId,
+        projectName,
+        analysis,
+        captchaToken: captchaRequired ? captchaToken : undefined,
+      })
+      setReview(created)
+      onReviewChangeRef.current?.(created)
+      setGreeting(
+        buildGreeting(created.projectName || projectName, buildReviewUrl(created)),
+      )
+      if (captchaRequired) resetCaptcha()
+    } catch (requestError) {
+      setError(
+        requestError?.message ||
+          'Could not create a final approval link. Please try again.',
+      )
+      if (captchaRequired) resetCaptcha()
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -252,7 +428,7 @@ export default function ShareReviewDialog({
     try {
       const cancelled = await cancelClientReviewLink(review.token)
       setReview(cancelled)
-      onReviewChange?.(cancelled)
+      onReviewChangeRef.current?.(cancelled)
       setExportMenuOpen(false)
       setExportError('')
     } catch (requestError) {
@@ -274,7 +450,7 @@ export default function ShareReviewDialog({
     try {
       const updated = await updateClientReviewNotification(review.token, nextValue)
       setReview(updated)
-      onReviewChange?.(updated)
+      onReviewChangeRef.current?.(updated)
     } catch (requestError) {
       setReview((current) =>
         current ? { ...current, notifyOnResponse: previousValue } : current,
@@ -284,23 +460,6 @@ export default function ShareReviewDialog({
       )
     } finally {
       setNotifySaving(false)
-    }
-  }
-
-  async function refreshStatus() {
-    if (!review?.token || refreshing) return
-    setRefreshing(true)
-    setRefreshError('')
-    try {
-      const latest = await getClientReviewLink(review.token)
-      setReview(latest)
-      onReviewChange?.(latest)
-    } catch (requestError) {
-      setRefreshError(
-        requestError?.message || 'Could not check for a client response. Please try again.',
-      )
-    } finally {
-      setRefreshing(false)
     }
   }
 
@@ -357,33 +516,39 @@ export default function ShareReviewDialog({
               <p className="text-sm font-semibold leading-6 text-missing">{error}</p>
               <button
                 type="button"
-                onClick={() => {
-                  setReview(null)
-                  setError('')
-                  setLoading(true)
-                  createClientReviewLink({ sessionId, projectName, analysis })
-                    .then((created) => {
-                      setReview(created)
-                      onReviewChange?.(created)
-                      setGreeting(
-                        buildGreeting(
-                          created.projectName || projectName,
-                          buildReviewUrl(created),
-                        ),
-                      )
-                    })
-                    .catch((requestError) => {
-                      setError(
-                        requestError?.message ||
-                          'Could not create a final approval link. Please try again.',
-                      )
-                    })
-                    .finally(() => setLoading(false))
-                }}
+                onClick={() => setRetryNonce((value) => value + 1)}
                 className="mt-3 inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-xs font-bold text-white transition hover:bg-primary-hover"
               >
                 <ArrowClockwise size={14} weight="bold" />
                 Try again
+              </button>
+            </div>
+          )}
+
+          {!review && !loading && !error && (
+            <div className="rounded-2xl border border-teal/20 bg-teal-tint p-4 sm:p-5">
+              {captchaRequired && (
+                <CaptchaWidget
+                  action="request_approval"
+                  resetKey={captchaResetKey}
+                  onTokenChange={(token) => {
+                    setCaptchaToken(token)
+                    if (token && error) setError('')
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                disabled={creating || (captchaRequired && (!captchaToken || Boolean(captchaConfigError)))}
+                onClick={handleCreateApprovalRequest}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <ArrowClockwise
+                  size={14}
+                  weight="bold"
+                  className={creating ? 'animate-spin' : ''}
+                />
+                {creating ? 'Creating approval link…' : 'Create final approval link'}
               </button>
             </div>
           )}
@@ -520,31 +685,28 @@ export default function ShareReviewDialog({
                             </div>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={refreshing}
-                          onClick={refreshStatus}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <ArrowClockwise
-                            size={13}
-                            weight="bold"
-                            className={refreshing ? 'animate-spin' : ''}
-                          />
-                          {refreshing ? 'Checking…' : 'Refresh status'}
-                        </button>
                       </div>
                       {exportError && (
                         <p className="mt-2 text-xs font-semibold text-missing">{exportError}</p>
-                      )}
-                      {refreshError && (
-                        <p className="mt-2 text-xs font-semibold text-missing">{refreshError}</p>
                       )}
                     </div>
                   )}
 
                   {review.status !== 'approved' && (
                     <div className="rounded-2xl border border-line bg-paper/70 p-4">
+                      {captchaRequired && canRevise && (
+                        <div className="mb-3 rounded-xl border border-line bg-surface p-3.5">
+                          <CaptchaWidget
+                            action="request_approval"
+                            resetKey={captchaResetKey}
+                            className="mt-2"
+                            onTokenChange={(token) => {
+                              setCaptchaToken(token)
+                              if (token && reviseError) setReviseError('')
+                            }}
+                          />
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <p className="text-xs font-bold uppercase tracking-[0.13em] text-muted">
@@ -557,7 +719,7 @@ export default function ShareReviewDialog({
                         </div>
                         <button
                           type="button"
-                          disabled={!canRevise}
+                          disabled={!canRevise || (captchaRequired && !captchaToken)}
                           onClick={handleRevise}
                           className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -578,14 +740,24 @@ export default function ShareReviewDialog({
                       {reviseError && (
                         <p className="mt-2 text-xs font-semibold text-missing">{reviseError}</p>
                       )}
-                      {refreshError && (
-                        <p className="mt-2 text-xs font-semibold text-missing">{refreshError}</p>
-                      )}
                     </div>
                   )}
 
                   {review.status === 'approved' && scopeChanged && (
                     <div className="rounded-2xl border border-unclear/25 bg-unclear-bg/45 p-4">
+                      {captchaRequired && canRevise && (
+                        <div className="mb-3 rounded-xl border border-line bg-surface p-3.5">
+                          <CaptchaWidget
+                            action="request_approval"
+                            resetKey={captchaResetKey}
+                            className="mt-2"
+                            onTokenChange={(token) => {
+                              setCaptchaToken(token)
+                              if (token && reviseError) setReviseError('')
+                            }}
+                          />
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <p className="text-xs font-bold uppercase tracking-[0.13em] text-unclear">
@@ -598,7 +770,7 @@ export default function ShareReviewDialog({
                         </div>
                         <button
                           type="button"
-                          disabled={!canRevise}
+                          disabled={!canRevise || (captchaRequired && !captchaToken)}
                           onClick={handleRevise}
                           className="inline-flex items-center gap-1.5 rounded-full border border-unclear/35 bg-surface px-4 py-2.5 text-xs font-bold text-unclear transition hover:border-unclear/60 disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -627,9 +799,22 @@ export default function ShareReviewDialog({
                       The client can no longer submit a decision through the previous link.
                       Create a new approval request when you are ready to try again.
                     </p>
+                    {captchaRequired && canRevise && (
+                      <div className="mt-3 rounded-xl border border-line bg-surface p-3.5">
+                        <CaptchaWidget
+                          action="request_approval"
+                          resetKey={captchaResetKey}
+                          className="mt-2"
+                          onTokenChange={(token) => {
+                            setCaptchaToken(token)
+                            if (token && reviseError) setReviseError('')
+                          }}
+                        />
+                      </div>
+                    )}
                     <button
                       type="button"
-                      disabled={!canRevise}
+                      disabled={!canRevise || (captchaRequired && !captchaToken)}
                       onClick={handleRevise}
                       className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -700,22 +885,10 @@ export default function ShareReviewDialog({
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs leading-5 text-muted">
-                      No response yet. The link stays active until the client submits.
+                      No response yet. The status refreshes automatically as soon as the client
+                      responds; the link stays active until they submit.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={refreshing || cancelling}
-                        onClick={refreshStatus}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-[11px] font-bold text-strong transition hover:border-teal/50 hover:text-teal disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <ArrowClockwise
-                          size={13}
-                          weight="bold"
-                          className={refreshing ? 'animate-spin' : ''}
-                        />
-                        {refreshing ? 'Checking…' : 'Check for response'}
-                      </button>
                       <HoldToDeleteButton
                         onConfirm={handleCancelRequest}
                         disabled={cancelling}
@@ -730,9 +903,6 @@ export default function ShareReviewDialog({
                   </div>
                   {cancelError && (
                     <p className="text-xs font-semibold text-missing">{cancelError}</p>
-                  )}
-                  {refreshError && (
-                    <p className="text-xs font-semibold text-missing">{refreshError}</p>
                   )}
                 </div>
               )}

@@ -1,0 +1,183 @@
+/* React Datepicker tuned for BriefReady's calendar dialog */
+
+.calendar-datepicker-field .react-datepicker-wrapper {
+  display: block;
+  width: 100%;
+}
+
+.react-datepicker-popper {
+  z-index: 320;
+}
+
+.react-datepicker {
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  color: var(--color-strong);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -24px rgba(16, 38, 61, 0.45);
+  overflow: hidden;
+}
+
+.dark .react-datepicker {
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.75);
+}
+
+.react-datepicker__header {
+  background-color: var(--color-soft);
+  border-bottom: 1px solid var(--color-line);
+  padding-top: 12px;
+}
+
+.react-datepicker__current-month,
+.react-datepicker-time__header,
+.react-datepicker-year-header {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--color-strong);
+}
+
+.react-datepicker__day-name,
+.react-datepicker__day {
+  width: 2rem;
+  line-height: 2rem;
+  margin: 0.15rem;
+  border-radius: 999px;
+}
+
+.react-datepicker__day-name {
+  color: var(--color-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.react-datepicker__day {
+  color: var(--color-strong);
+  font-weight: 600;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.react-datepicker__day:hover,
+.react-datepicker__day--keyboard-selected {
+  background-color: var(--color-teal-tint);
+  color: var(--color-strong);
+}
+
+.react-datepicker__day--selected,
+.react-datepicker__day--selected:hover,
+.react-datepicker__day--in-selecting-range,
+.react-datepicker__day--in-range {
+  background-color: var(--color-teal);
+  color: #ffffff;
+}
+
+.react-datepicker__day--today {
+  box-shadow: inset 0 0 0 1px var(--color-teal);
+  color: var(--color-teal);
+}
+
+.react-datepicker__day--today.react-datepicker__day--selected {
+  color: #ffffff;
+}
+
+.react-datepicker__day--outside-month,
+.react-datepicker__day--disabled {
+  color: color-mix(in srgb, var(--color-muted) 55%, transparent);
+}
+
+.react-datepicker__day--disabled {
+  cursor: not-allowed;
+}
+
+.react-datepicker__navigation {
+  top: 10px;
+}
+
+.react-datepicker__navigation-icon::before {
+  border-color: var(--color-muted);
+  border-width: 2px 2px 0 0;
+}
+
+.react-datepicker__navigation:hover .react-datepicker__navigation-icon::before {
+  border-color: var(--color-teal);
+}
+
+.react-datepicker__month-container {
+  background-color: var(--color-surface);
+}
+
+.react-datepicker__time-container {
+  border-left: 1px solid var(--color-line);
+  background-color: var(--color-surface);
+}
+
+.react-datepicker__time-container .react-datepicker__time {
+  background-color: var(--color-surface);
+}
+
+.react-datepicker__time-container .react-datepicker__time .react-datepicker__time-box {
+  width: 96px;
+}
+
+.react-datepicker__time-list {
+  scrollbar-width: thin;
+}
+
+.react-datepicker__time-list-item {
+  height: auto !important;
+  padding: 7px 10px !important;
+  border-radius: 8px;
+  margin: 1px 4px;
+  font-weight: 600;
+  color: var(--color-strong);
+  background-color: transparent !important;
+}
+
+.react-datepicker__time-list-item:hover {
+  background-color: var(--color-teal-tint) !important;
+}
+
+.react-datepicker__time-list-item--selected {
+  background-color: var(--color-teal) !important;
+  color: #ffffff !important;
+}
+
+.react-datepicker__time-list-item--disabled {
+  color: var(--color-muted) !important;
+}
+
+.react-datepicker__time-container .react-datepicker__time .react-datepicker__time-box ul.react-datepicker__time-list {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+@media (max-width: 480px) {
+  .react-datepicker {
+    font-size: 0.74rem;
+  }
+
+  .react-datepicker__current-month,
+  .react-datepicker-time__header {
+    font-size: 0.82rem;
+  }
+
+  .react-datepicker__day-name,
+  .react-datepicker__day {
+    width: 1.75rem;
+    line-height: 1.75rem;
+    margin: 0.1rem;
+  }
+
+  .react-datepicker__time-container .react-datepicker__time .react-datepicker__time-box {
+    width: 82px;
+  }
+
+  .react-datepicker__time-list-item {
+    padding: 6px 8px !important;
+    font-size: 0.74rem;
+  }
+}

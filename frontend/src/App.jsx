@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
+  CalendarDots,
   CaretDown,
   ChatCircleDots,
   Check,
@@ -37,10 +38,15 @@ import InteractiveDemo from './components/InteractiveDemo'
 import AuthDialog from './components/AuthDialog'
 import ChangePasswordDialog from './components/ChangePasswordDialog'
 import ClientReviewPage from './components/ClientReviewPage'
+import { PrivacyPage, TermsPage } from './components/LegalPage'
 import ReviewPage from './components/ReviewPage'
 import StartPage from './components/StartPage'
 import ThemeToggle from './components/ThemeToggle'
 import UserMenu from './components/UserMenu'
+import CalendarGate from './calendar/CalendarGate'
+import InvitePage from './calendar/InvitePage'
+
+const CalendarWorkspace = lazy(() => import('./calendar/CalendarWorkspace'))
 import { clearUser, loadUser, refreshCurrentUser, signOutAccount } from './auth'
 import {
   createReviewSessionId,
@@ -60,10 +66,21 @@ function getRoute(pathname = window.location.pathname) {
   const path = pathname.replace(/\/+$/, '')
   if (path === '/start') return 'start'
   if (path === '/review') return 'review'
+  if (path === '/calendar') return 'calendar'
+  if (path === '/privacy') return 'privacy'
+  if (path === '/terms') return 'terms'
   const clientReviewMatch = path.match(/^\/review\/([^/]+)$/)
   if (clientReviewMatch) {
     try {
       return { name: 'clientReview', token: decodeURIComponent(clientReviewMatch[1]) }
+    } catch {
+      return 'home'
+    }
+  }
+  const calendarInviteMatch = path.match(/^\/calendar\/invite\/([^/]+)$/)
+  if (calendarInviteMatch) {
+    try {
+      return { name: 'calendarInvite', token: decodeURIComponent(calendarInviteMatch[1]) }
     } catch {
       return 'home'
     }
@@ -222,14 +239,17 @@ function App() {
   const [analysisRecord, setAnalysisRecord] = useState(null)
   const [sessionId, setSessionId] = useState(() => readReviewSessionId())
   const [sessionReady, setSessionReady] = useState(false)
+  const [reviewCaptchaToken, setReviewCaptchaToken] = useState('')
   const [sessionError, setSessionError] = useState('')
   const [autosaveStatus, setAutosaveStatus] = useState('idle')
   const [autosaveError, setAutosaveError] = useState('')
   const [chatsVersion, setChatsVersion] = useState(0)
   const [user, setUser] = useState(() => loadUser())
   const [authMode, setAuthMode] = useState(null)
+  const [authPrefillEmail, setAuthPrefillEmail] = useState('')
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false)
   const [signOutNotice, setSignOutNotice] = useState('')
+  const calendarAuthPromptedRef = useRef(false)
   const syncQueueRef = useRef(Promise.resolve())
   const hasLocalActivityRef = useRef(false)
   const saveVersionRef = useRef(0)
@@ -304,6 +324,7 @@ function App() {
   const handleAuthenticated = useCallback((account) => {
     setUser(account)
     setAuthMode(null)
+    setAuthPrefillEmail('')
     setSignOutNotice('')
   }, [])
 
@@ -486,11 +507,12 @@ function App() {
   }
 
   // A submitted request starts a fresh, timestamped chat and automatically saves it.
-  function handleReviewRequest(text) {
+  function handleReviewRequest(text, captchaToken = '') {
     flushCurrentChat()
     const nextSessionId = createReviewSessionId()
     const firstMessage = createMessage(text)
     hasLocalActivityRef.current = true
+    setReviewCaptchaToken(user ? '' : captchaToken)
     setSessionId(nextSessionId)
     storeReviewSessionId(nextSessionId)
     setSessionError('')
@@ -513,6 +535,7 @@ function App() {
     const nextName = cleanChatName(chat.name) || defaultChatNameFromMessages(nextMessages)
     const nextAiName = cleanChatName(nextAnalysis?.analysis?.project_name)
     hasLocalActivityRef.current = true
+    setReviewCaptchaToken('')
     setSessionId(chat.sessionId)
     storeReviewSessionId(chat.sessionId)
     setMessages(nextMessages)
@@ -556,6 +579,7 @@ function App() {
     hasLocalActivityRef.current = true
     saveVersionRef.current += 1
     removeReviewSessionId()
+    setReviewCaptchaToken('')
     setSessionId('')
     setMessages([])
     setChatName('')
@@ -569,6 +593,7 @@ function App() {
   function handleStartNew() {
     flushCurrentChat()
     hasLocalActivityRef.current = true
+    setReviewCaptchaToken('')
     setSessionId('')
     removeReviewSessionId()
     setMessages([])
@@ -592,9 +617,15 @@ function App() {
     goTo('/', hash)
   }
 
-  function openAuth(mode) {
+  function openAuth(mode, prefillEmail = '') {
     setMenuOpen(false)
+    setAuthPrefillEmail(prefillEmail || '')
     setAuthMode(mode)
+  }
+
+  function closeAuth() {
+    setAuthMode(null)
+    setAuthPrefillEmail('')
   }
 
   function handleSignOut() {
@@ -604,10 +635,36 @@ function App() {
     setUser(null)
     setMenuOpen(false)
     setSignOutNotice('You’ve been signed out.')
+    if (route === 'calendar') goTo('/')
   }
 
+  function handleCalendarInviteResponded(action, invite) {
+    setSignOutNotice(
+      action === 'accept'
+        ? `You joined ${invite.calendarName}.`
+        : `Invitation to ${invite.calendarName} declined.`,
+    )
+    goTo('/calendar')
+  }
 
   const isClientReview = typeof route === 'object' && route?.name === 'clientReview'
+  const isCalendarInvite = typeof route === 'object' && route?.name === 'calendarInvite'
+  const isCalendarRoute = route === 'calendar' || isCalendarInvite
+
+  useEffect(() => {
+    if (route !== 'calendar') {
+      calendarAuthPromptedRef.current = false
+      return
+    }
+    if (user) {
+      calendarAuthPromptedRef.current = false
+      return
+    }
+    if (!calendarAuthPromptedRef.current) {
+      calendarAuthPromptedRef.current = true
+      setAuthMode('signin')
+    }
+  }, [route, user])
 
   const activeGuestChat = useMemo(() => {
     if (!sessionId || !messages.length) return null
@@ -631,6 +688,7 @@ function App() {
         Skip to content
       </a>
 
+      {!isCalendarRoute && (
       <header
         className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
           scrolled || menuOpen || route !== 'home'
@@ -671,6 +729,19 @@ function App() {
                   {link.label}
                 </a>
               ))}
+              <a
+                href="/calendar"
+                onClick={(event) => {
+                  event.preventDefault()
+                  goTo('/calendar')
+                }}
+                className={`inline-flex items-center gap-1.5 text-sm font-semibold transition-colors ${
+                  route === 'calendar' ? 'text-teal' : 'text-muted hover:text-strong'
+                }`}
+              >
+                <CalendarDots size={17} weight="bold" />
+                Calendar
+              </a>
             </div>
           )}
 
@@ -688,6 +759,7 @@ function App() {
                   onOpenAuth={openAuth}
                   onSignOut={handleSignOut}
                   onNewBrief={handleStartNew}
+                  onOpenCalendar={() => goTo('/calendar')}
                   onOpenChangePassword={() => setPasswordDialogOpen(true)}
                 />
                 <button
@@ -720,10 +792,22 @@ function App() {
                   {link.label}
                 </a>
               ))}
+              <a
+                href="/calendar"
+                onClick={(event) => {
+                  event.preventDefault()
+                  goTo('/calendar')
+                }}
+                className="flex items-center gap-2 rounded-xl px-3 py-3 text-base font-semibold text-strong transition hover:bg-soft"
+              >
+                <CalendarDots size={19} weight="bold" />
+                Calendar
+              </a>
             </div>
           </div>
         )}
       </header>
+      )}
 
       <main id="main">
         {route === 'start' ? (
@@ -745,6 +829,8 @@ function App() {
             sessionReady={sessionReady}
             sessionError={sessionError}
             user={user}
+            captchaToken={reviewCaptchaToken}
+            onCaptchaTokenChange={setReviewCaptchaToken}
             chatName={chatName}
             analysisRecord={analysisRecord}
             autosaveStatus={autosaveStatus}
@@ -756,8 +842,42 @@ function App() {
             onAnalysisChange={handleAnalysisChange}
             onStartNew={handleStartNew}
           />
+        ) : route === 'calendar' ? (
+          user ? (
+            <Suspense
+              fallback={
+                <div className="grid min-h-screen place-items-center bg-paper px-4">
+                  <div className="flex items-center gap-3 text-sm font-semibold text-muted">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-teal border-t-transparent" />
+                    Opening your workspace…
+                  </div>
+                </div>
+              }
+            >
+              <CalendarWorkspace
+                user={user}
+                onLogout={handleSignOut}
+                onBackHome={() => goTo('/')}
+              />
+            </Suspense>
+          ) : (
+            <CalendarGate onOpenAuth={openAuth} onBackHome={() => goTo('/')} />
+          )
+        ) : isCalendarInvite && route?.token ? (
+          <InvitePage
+            token={route.token}
+            user={user}
+            onOpenAuth={openAuth}
+            onLogout={handleSignOut}
+            onResponded={handleCalendarInviteResponded}
+            onBackHome={() => goTo('/')}
+          />
         ) : isClientReview ? (
           <ClientReviewPage token={route.token} />
+        ) : route === 'privacy' ? (
+          <PrivacyPage onGoHome={() => goTo('/')} onOpenTerms={() => goTo('/terms')} />
+        ) : route === 'terms' ? (
+          <TermsPage onGoHome={() => goTo('/')} onOpenPrivacy={() => goTo('/privacy')} />
         ) : (
           <>
         {/* HERO */}
@@ -1551,7 +1671,7 @@ function App() {
       </main>
 
       {/* FOOTER */}
-      {route !== 'review' && !isClientReview && (
+      {route !== 'review' && !isClientReview && !isCalendarRoute && (
       <footer className="bg-navy-deep pb-8 pt-16 text-white">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
           <div className="grid gap-10 lg:grid-cols-[1.05fr_0.65fr_1.2fr]">
@@ -1634,8 +1754,33 @@ function App() {
             </div>
           </div>
 
-          <div className="mt-10 flex flex-col gap-2 border-t border-white/10 pt-6 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between">
-            <p>© 2026 BriefReady. All rights reserved.</p>
+          <div className="mt-10 flex flex-col gap-3 border-t border-white/10 pt-6 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between">
+            <p>© 2027 BriefReady. All rights reserved.</p>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-semibold">
+              <a
+                href="/privacy"
+                onClick={(event) => {
+                  event.preventDefault()
+                  goTo('/privacy')
+                }}
+                className={`transition hover:text-white ${route === 'privacy' ? 'text-white' : 'text-white/60'}`}
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms"
+                onClick={(event) => {
+                  event.preventDefault()
+                  goTo('/terms')
+                }}
+                className={`transition hover:text-white ${route === 'terms' ? 'text-white' : 'text-white/60'}`}
+              >
+                Terms &amp; Conditions
+              </a>
+              <a href={`mailto:pranav.vasankar@gmail.com`} className="text-white/60 transition hover:text-white">
+                pranav.vasankar@gmail.com
+              </a>
+            </div>
             <p className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-teal" />
               Clarify first. Build with confidence.
@@ -1648,8 +1793,9 @@ function App() {
       {authMode && (
         <AuthDialog
           mode={authMode}
+          initialEmail={authPrefillEmail}
           onModeChange={setAuthMode}
-          onClose={() => setAuthMode(null)}
+          onClose={closeAuth}
           onAuthenticated={handleAuthenticated}
         />
       )}

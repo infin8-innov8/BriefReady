@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
+  CalendarDots,
   ClockCounterClockwise,
   FloppyDisk,
   LockKey,
@@ -25,6 +26,7 @@ export default function UserMenu({
   onOpenAuth,
   onSignOut,
   onNewBrief,
+  onOpenCalendar,
   onOpenChangePassword,
 }) {
   const [open, setOpen] = useState(false)
@@ -118,6 +120,18 @@ export default function UserMenu({
               >
                 Start a new brief
                 <ArrowRight size={15} weight="bold" />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenCalendar?.()
+                }}
+                className="mt-2 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold text-muted transition hover:bg-soft hover:text-strong"
+              >
+                <CalendarDots size={16} />
+                Calendar
               </button>
               <button
                 type="button"

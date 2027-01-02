@@ -36,6 +36,7 @@ class Calendar(models.Model):
         on_delete=models.CASCADE,
         related_name='owned_calendars',
     )
+    trashed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -120,11 +121,37 @@ class CalendarMembership(models.Model):
 
 
 class Event(models.Model):
+    TYPE_MEETING = 'meeting'
+    TYPE_REVIEW = 'review'
+    TYPE_DEADLINE = 'deadline'
+    TYPE_FOCUS = 'focus'
+    TYPE_FOLLOWUP = 'followup'
+    TYPE_OTHER = 'other'
+    TYPE_CHOICES = [
+        (TYPE_MEETING, 'Meeting'),
+        (TYPE_REVIEW, 'Review'),
+        (TYPE_DEADLINE, 'Deadline'),
+        (TYPE_FOCUS, 'Focus block'),
+        (TYPE_FOLLOWUP, 'Follow-up'),
+        (TYPE_OTHER, 'Other'),
+    ]
+
+    PRIORITY_HIGH = 'high'
+    PRIORITY_MEDIUM = 'medium'
+    PRIORITY_LOW = 'low'
+    PRIORITY_CHOICES = [
+        (PRIORITY_HIGH, 'High'),
+        (PRIORITY_MEDIUM, 'Medium'),
+        (PRIORITY_LOW, 'Low'),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     calendar = models.ForeignKey(Calendar, on_delete=models.CASCADE, related_name='events')
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True, default='')
     location = models.CharField(max_length=200, blank=True, default='')
+    event_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_MEETING)
+    priority = models.CharField(max_length=10, choices=PRIORITY_CHOICES, default=PRIORITY_MEDIUM)
     start_at = models.DateTimeField(db_index=True)
     end_at = models.DateTimeField()
     all_day = models.BooleanField(default=False)

@@ -10,13 +10,13 @@ function sleep(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
-async function requestAnalysis(text) {
+async function requestAnalysis(text, { captchaToken } = {}) {
   const startedAt = Date.now()
   let submitted
   try {
     submitted = await apiFetch('/api/analyze/', {
       method: 'POST',
-      body: { text },
+      body: captchaToken ? { text, captcha_token: captchaToken } : { text },
     })
   } catch (error) {
     if (error instanceof ApiError) throw error
@@ -48,14 +48,14 @@ async function requestAnalysis(text) {
   throw new ApiError('The analysis is taking longer than expected. Please try again.')
 }
 
-export function analyzeClientRequest(text) {
+export function analyzeClientRequest(text, options = {}) {
   const cleanedText = text.trim()
   if (!cleanedText) {
     return Promise.reject(new Error('Paste the client request before continuing.'))
   }
 
   if (!analysisCache.has(cleanedText)) {
-    const promise = requestAnalysis(cleanedText).catch((error) => {
+    const promise = requestAnalysis(cleanedText, options).catch((error) => {
       // Failed requests are evicted so the Retry button performs a fresh call.
       analysisCache.delete(cleanedText)
       throw error
@@ -135,6 +135,7 @@ export async function createClientReviewLink({
   analysis,
   revise = false,
   notifyOnResponse,
+  captchaToken,
 }) {
   const payload = await apiFetch('/api/client-reviews/', {
     method: 'POST',
@@ -144,6 +145,7 @@ export async function createClientReviewLink({
       analysis,
       revise,
       ...(typeof notifyOnResponse === 'boolean' ? { notifyOnResponse } : {}),
+      ...(captchaToken ? { captcha_token: captchaToken } : {}),
     },
   })
   return payload.review

@@ -1,0 +1,59 @@
+# Self-hosted Cap CAPTCHA server (capd) for BriefReady.
+# Put ADMIN_KEY in cap/.env next to this file, then run:
+#   docker compose up -d
+# See cap/README.md for site-key setup and public deployment notes.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  cap:
+    image: ${CAP_IMAGE:-tiago2/cap:4}
+    container_name: briefready-cap
+    ports:
+      - "${CAP_PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY in cap/.env, at least 12 characters}
+      VALKEY_URL: redis://valkey:6379
+      ANALYTICS: ${ANALYTICS:-off}
+      CAP_UPDATE_CHECK: ${CAP_UPDATE_CHECK:-0}
+      CAP_ERROR_REPORTS: ${CAP_ERROR_REPORTS:-0}
+    volumes:
+      - cap-data:/usr/src/app/data
+    depends_on:
+      valkey:
+        condition: service_healthy
+    stop_grace_period: 15s
+    logging: *logging
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    container_name: briefready-cap-valkey
+    command: >
+      valkey-server
+      --appendonly yes
+      --appendfsync everysec
+      --save 60 1
+      --maxmemory-policy noeviction
+      --hash-max-listpack-value 128
+      --loglevel warning
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  cap-data:
+  valkey-data:

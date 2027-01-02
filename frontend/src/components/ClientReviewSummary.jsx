@@ -9,6 +9,7 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react'
 import { writeClipboardText } from '../clipboard'
+import { sortQuestionsByPriority } from '../questionPriority'
 
 function formatSubmittedAt(isoDate) {
   if (!isoDate) return ''
@@ -64,7 +65,7 @@ export function ClientReviewSummary({ review, className = '' }) {
   const status = review.status || response.decision
   const meta = getStatusMeta(status)
   const StatusIcon = meta.Icon
-  const questions = Array.isArray(analysis?.client_questions) ? analysis.client_questions : []
+  const questions = sortQuestionsByPriority(analysis?.client_questions)
   const answers = Array.isArray(response.answers) ? response.answers : []
   const answered = answers
     .filter((item) => questions[item.index] && String(item.answer || '').trim())

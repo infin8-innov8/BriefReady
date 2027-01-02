@@ -1,0 +1,417 @@
+/* Calendar workspace and invitation views */
+
+.auth-page {
+  background:
+    radial-gradient(1100px 520px at 8% -10%, rgba(31, 122, 140, 0.14), transparent 62%),
+    radial-gradient(900px 480px at 100% 110%, rgba(232, 135, 43, 0.09), transparent 60%),
+    var(--color-paper);
+}
+
+.dark .auth-page {
+  background:
+    radial-gradient(1100px 520px at 8% -10%, rgba(100, 204, 216, 0.12), transparent 62%),
+    radial-gradient(900px 480px at 100% 110%, rgba(232, 135, 43, 0.08), transparent 60%),
+    var(--color-paper);
+}
+
+.auth-brand-panel {
+  background:
+    radial-gradient(520px 300px at 88% 8%, rgba(255, 255, 255, 0.16), transparent 65%),
+    radial-gradient(420px 340px at 0% 100%, rgba(31, 122, 140, 0.9), transparent 68%),
+    linear-gradient(152deg, #0d2f3f 0%, #123f52 52%, #1f7a8c 100%);
+}
+
+.calendar-canvas {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  height: clamp(560px, 70vh, 780px);
+  min-width: 0;
+}
+
+.calendar-canvas > div,
+.calendar-canvas .sx-react-calendar-wrapper {
+  height: 100%;
+}
+
+.calendar-canvas .sx__calendar-wrapper {
+  --sx-color-primary: var(--color-teal);
+  --sx-color-on-primary: #ffffff;
+  --sx-color-primary-container: var(--color-teal-tint);
+  --sx-color-on-primary-container: var(--color-strong);
+  --sx-color-secondary: var(--color-blue);
+  --sx-color-on-secondary: #ffffff;
+  --sx-color-secondary-container: var(--color-soft);
+  --sx-color-on-secondary-container: var(--color-ink);
+  --sx-color-surface: var(--color-surface);
+  --sx-color-surface-dim: var(--color-soft);
+  --sx-color-surface-bright: var(--color-surface);
+  --sx-color-on-surface: var(--color-strong);
+  --sx-color-surface-container: var(--color-soft);
+  --sx-color-surface-container-low: var(--color-paper);
+  --sx-color-surface-container-high: var(--color-soft);
+  --sx-color-background: var(--color-surface);
+  --sx-color-on-background: var(--color-strong);
+  --sx-color-outline: var(--color-muted);
+  --sx-color-outline-variant: var(--color-line);
+  --sx-internal-color-text: var(--color-strong);
+  --sx-internal-color-light-gray: var(--color-soft);
+  --sx-border: 1px solid var(--color-line);
+  --sx-rounding-small: 14px;
+  --sx-rounding-extra-small: 8px;
+  --sx-spacing-padding4: 12px;
+  font-family: var(--font-sans);
+}
+
+.dark .calendar-canvas .sx__calendar-wrapper,
+.calendar-canvas .sx__calendar-wrapper.is-dark {
+  --sx-color-primary: var(--color-teal);
+  --sx-color-on-primary: #06202b;
+  --sx-color-primary-container: var(--color-teal-tint);
+  --sx-color-on-primary-container: var(--color-strong);
+  --sx-color-secondary: var(--color-blue);
+  --sx-color-on-secondary: #081522;
+  --sx-color-secondary-container: var(--color-soft);
+  --sx-color-on-secondary-container: var(--color-ink);
+  --sx-color-surface: var(--color-surface);
+  --sx-color-surface-dim: var(--color-paper);
+  --sx-color-surface-bright: var(--color-soft);
+  --sx-color-on-surface: var(--color-strong);
+  --sx-color-surface-container: var(--color-soft);
+  --sx-color-surface-container-low: var(--color-paper);
+  --sx-color-surface-container-high: var(--color-soft);
+  --sx-color-background: var(--color-surface);
+  --sx-color-on-background: var(--color-strong);
+  --sx-color-outline: var(--color-muted);
+  --sx-color-outline-variant: var(--color-line);
+  --sx-internal-color-text: var(--color-strong);
+  --sx-internal-color-light-gray: var(--color-soft);
+  --sx-border: 1px solid var(--color-line);
+}
+
+.calendar-canvas .sx__calendar {
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.calendar-canvas .sx__calendar-header {
+  padding: 10px 10px 14px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.calendar-canvas .sx__calendar-header-content {
+  min-width: 0;
+  gap: 10px;
+}
+
+.calendar-canvas .sx__range-heading {
+  max-width: none;
+  font-family: var(--font-display);
+  font-size: clamp(1.15rem, 1.8vw, 1.55rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--color-strong);
+}
+
+.calendar-canvas .sx__calendar-header .sx__date-input {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.78rem;
+  color: var(--color-strong);
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--color-surface);
+}
+
+.calendar-canvas .sx__today-button,
+.calendar-canvas .sx__view-selection-selected-item {
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: var(--color-strong);
+  border-color: var(--color-line);
+  background-color: var(--color-surface);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.calendar-canvas .sx__today-button:hover,
+.calendar-canvas .sx__view-selection-selected-item:hover {
+  border-color: color-mix(in srgb, var(--color-teal) 45%, var(--color-line));
+  color: var(--color-teal);
+}
+
+.calendar-canvas .sx__chevron-wrapper {
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+
+.calendar-canvas .sx__month-grid-day,
+.calendar-canvas .sx__week-grid,
+.calendar-canvas .sx__date-grid {
+  border-color: var(--color-line);
+}
+
+.calendar-canvas .sx__month-grid-cell {
+  background: transparent;
+}
+
+.calendar-canvas .sx__month-grid-day--today,
+.calendar-canvas .sx__date-grid-cell.sx__is-today {
+  background: color-mix(in srgb, var(--color-teal) 6%, transparent);
+}
+
+.calendar-canvas .sx__month-grid-day-number,
+.calendar-canvas .sx__date-grid-day-number {
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.calendar-canvas .sx__month-grid-event,
+.calendar-canvas .sx__time-grid-event {
+  border-radius: 10px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 38, 61, 0.08);
+  cursor: pointer;
+  transition: box-shadow 140ms ease, filter 140ms ease;
+}
+
+.calendar-canvas .sx__month-grid-event:hover,
+.calendar-canvas .sx__time-grid-event:hover {
+  box-shadow: 0 6px 16px -6px rgba(16, 38, 61, 0.35);
+  filter: brightness(0.985);
+}
+
+.calendar-canvas .sx__time-grid-event {
+  border-left-width: 3px;
+  padding: 5px 7px;
+}
+
+.calendar-canvas .sx__time-grid-event-title,
+.calendar-canvas .sx__month-grid-event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-canvas .sx__week-header {
+  border-radius: 12px 12px 0 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.calendar-canvas .sx__week-grid__day-name {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.calendar-canvas .sx__week-grid__date-number {
+  font-weight: 600;
+}
+
+.calendar-canvas .sx__week-grid__hour-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-canvas ::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.calendar-canvas ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: color-mix(in srgb, var(--color-muted) 35%, transparent);
+}
+
+.calendar-canvas ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.calendar-canvas .sx__event-modal {
+  border-radius: 16px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-strong);
+  box-shadow: 0 18px 50px -20px rgba(16, 38, 61, 0.45);
+}
+
+.dark .calendar-canvas .sx__event-modal {
+  box-shadow: 0 18px 50px -20px rgba(0, 0, 0, 0.7);
+}
+
+/* All-day row and all-day event styling */
+.calendar-canvas .sx__date-grid {
+  position: relative;
+  min-height: 52px;
+  align-items: stretch;
+  gap: 2px;
+  padding: 5px 6px 5px var(--sx-calendar-week-grid-padding-left);
+  background: color-mix(in srgb, var(--color-soft) 72%, transparent);
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.calendar-canvas .sx__date-grid::before {
+  content: "All-day";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--sx-calendar-week-grid-padding-left);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 10px;
+  box-sizing: border-box;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.calendar-canvas .sx__date-grid-day {
+  min-height: 42px;
+  padding: 2px;
+  align-content: start;
+  border-inline-end: 1px solid color-mix(in srgb, var(--color-line) 68%, transparent);
+  border-radius: 7px;
+  cursor: crosshair;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.calendar-canvas .sx__date-grid-day:hover {
+  background: color-mix(in srgb, var(--color-teal) 7%, transparent);
+}
+
+.calendar-canvas .sx__date-grid-day.is-range-selected {
+  background: color-mix(in srgb, var(--color-teal) 17%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-teal) 50%, transparent);
+}
+
+.calendar-canvas .sx__date-grid-event {
+  min-height: 25px;
+  padding: 4px 16px 4px 7px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.calendar-canvas .sx__date-grid-event.is-all-day-event {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35), 0 1px 2px rgba(16, 38, 61, 0.12);
+}
+
+.calendar-canvas .sx__month-grid-event.is-all-day-event {
+  border-radius: 8px;
+}
+
+.calendar-canvas .sx__time-grid-day {
+  cursor: crosshair;
+}
+
+.calendar-canvas .sx__month-grid-day {
+  cursor: crosshair;
+}
+
+.calendar-canvas .sx__month-grid-day.is-range-selected {
+  background: color-mix(in srgb, var(--color-teal) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-teal) 45%, transparent);
+}
+
+.calendar-canvas .sx__time-grid-day.is-range-selected::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: var(--drag-top, 0%);
+  height: var(--drag-height, 0%);
+  z-index: 5;
+  border-radius: 7px;
+  border-top: 2px solid color-mix(in srgb, var(--color-teal) 70%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--color-teal) 70%, transparent);
+  background: color-mix(in srgb, var(--color-teal) 17%, transparent);
+  pointer-events: none;
+}
+
+body.is-calendar-dragging {
+  user-select: none;
+  cursor: crosshair;
+}
+
+/* Event priority cue */
+.calendar-canvas .priority-high {
+  --event-priority-dot: var(--color-missing);
+}
+
+.calendar-canvas .priority-medium {
+  --event-priority-dot: var(--color-unclear);
+}
+
+.calendar-canvas .priority-low {
+  --event-priority-dot: var(--color-confirmed);
+}
+
+.calendar-canvas .sx__time-grid-event::after,
+.calendar-canvas .sx__date-grid-event::after,
+.calendar-canvas .sx__month-grid-event::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--event-priority-dot, transparent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+}
+
+.calendar-canvas .sx__time-grid-event,
+.calendar-canvas .sx__month-grid-event {
+  padding-right: 16px;
+}
+
+[role="dialog"] {
+  animation: calendarDialogIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes calendarDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .calendar-canvas {
+    height: clamp(480px, 68vh, 620px);
+  }
+
+  .calendar-canvas .sx__calendar-header {
+    padding: 8px 6px 10px;
+  }
+
+  .calendar-canvas .sx__range-heading {
+    font-size: 1.05rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [role="dialog"] {
+    animation: none;
+  }
+
+  .calendar-canvas .sx__month-grid-event,
+  .calendar-canvas .sx__time-grid-event {
+    transition: none;
+  }
+}

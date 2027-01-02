@@ -1,0 +1,11 @@
+Hi {{ host_name }},
+
+{% if action == 'accepted' %}{{ responder_label }} accepted your invitation to join the BriefReady calendar {{ calendar_name }} as {{ role_phrase }}.{% else %}{{ responder_label }} declined your invitation to join the BriefReady calendar {{ calendar_name }} as {{ role_phrase }}.{% endif %}
+
+Open your calendar:
+{{ calendar_url }}
+
+The BriefReady team
+
+You're receiving this email because you invited {{ responder_label }} to {{ calendar_name }} on BriefReady.
+© {{ year }} BriefReady. All rights reserved.

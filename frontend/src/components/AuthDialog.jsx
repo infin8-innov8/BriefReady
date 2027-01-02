@@ -16,14 +16,24 @@ import {
   resetPasswordWithOtp,
   verifyEmailOtp,
 } from '../auth'
+import { useCaptchaConfig } from '../captcha'
+import CaptchaWidget from './CaptchaWidget'
+
+const INVALID_EMAIL_MESSAGE = 'Email is not valid. Enter an email address like name@example.com.'
 
 function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 }
 
-export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticated }) {
+export default function AuthDialog({
+  mode,
+  initialEmail = '',
+  onModeChange,
+  onClose,
+  onAuthenticated,
+}) {
   const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(initialEmail || '')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [code, setCode] = useState('')
@@ -34,10 +44,14 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
   const [info, setInfo] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
   const [resetStep, setResetStep] = useState(null)
   const [resetNewPassword, setResetNewPassword] = useState('')
   const [resetConfirmPassword, setResetConfirmPassword] = useState('')
+  const { config: captchaConfig, error: captchaConfigError } = useCaptchaConfig()
   const isSignUp = mode === 'signup'
+  const captchaRequired = captchaConfig?.enabled === true
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -67,6 +81,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
     setResetStep(null)
     setResetNewPassword('')
     setResetConfirmPassword('')
+    setCaptchaToken('')
   }, [mode])
 
   useEffect(() => {
@@ -95,7 +110,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
       return
     }
     if (!isValidEmail(cleanEmail)) {
-      setError('Enter a valid email address.')
+      setError(INVALID_EMAIL_MESSAGE)
       return
     }
     if (password.length < 6) {
@@ -104,6 +119,16 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
     }
     if (isSignUp && password !== confirmPassword) {
       setError('Passwords do not match.')
+      return
+    }
+    if (!captchaConfig) {
+      setError(
+        captchaConfigError || 'Security check is still loading. Please wait a moment and try again.',
+      )
+      return
+    }
+    if (captchaRequired && !captchaToken) {
+      setError('Complete the security check before continuing.')
       return
     }
 
@@ -117,8 +142,13 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
             email: cleanEmail,
             password,
             confirmPassword,
+            captchaToken: captchaRequired ? captchaToken : '',
           })
-        : await loginAccount({ email: cleanEmail, password })
+        : await loginAccount({
+            email: cleanEmail,
+            password,
+            captchaToken: captchaRequired ? captchaToken : '',
+          })
       setPending({
         email: challenge.email || cleanEmail,
         purpose: challenge.purpose || (isSignUp ? 'signup' : 'login'),
@@ -128,6 +158,8 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
       setStep('otp')
     } catch (submitError) {
       setError(submitError?.message || 'Could not complete authentication. Please try again.')
+      setCaptchaToken('')
+      setCaptchaResetKey((value) => value + 1)
     } finally {
       setSubmitting(false)
     }
@@ -138,7 +170,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
     if (submitting) return
     const cleanEmail = email.trim().toLowerCase()
     if (!isValidEmail(cleanEmail)) {
-      setError('Enter a valid email address.')
+      setError(INVALID_EMAIL_MESSAGE)
       return
     }
 
@@ -404,6 +436,7 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
           </div>
         ) : (
         <form
+          noValidate
           onSubmit={
             resetStep === 'otp'
               ? handleResetSubmit
@@ -605,7 +638,10 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
                     type="email"
                     autoComplete="email"
                     value={email}
-                    onChange={(event) => setEmail(event.target.value)}
+                    onChange={(event) => {
+                      setEmail(event.target.value)
+                      if (error) setError('')
+                    }}
                     placeholder="you@example.com"
                     className="w-full rounded-xl border border-line bg-surface py-3 pl-10 pr-3.5 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-teal focus:ring-2 focus:ring-teal/15"
                   />
@@ -666,6 +702,18 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
             </>
           )}
 
+          {!resetStep && step === 'form' && captchaConfig?.enabled !== false && (
+            <CaptchaWidget
+              key={isSignUp ? 'signup' : 'login'}
+              action={isSignUp ? 'signup' : 'login'}
+              resetKey={captchaResetKey}
+              onTokenChange={(token) => {
+                setCaptchaToken(token)
+                if (error && token) setError('')
+              }}
+            />
+          )}
+
           {info && (
             <p className="flex items-start gap-2 rounded-xl border border-confirmed/20 bg-confirmed-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-confirmed">
               <CheckCircle size={16} className="mt-0.5 shrink-0" />
@@ -674,7 +722,10 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
           )}
 
           {error && (
-            <p className="flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing">
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-missing/20 bg-missing-bg px-3.5 py-2.5 text-xs font-semibold leading-5 text-missing"
+            >
               <WarningCircle size={16} className="mt-0.5 shrink-0" />
               {error}
             </p>
@@ -715,9 +766,26 @@ export default function AuthDialog({ mode, onModeChange, onClose, onAuthenticate
             </button>
           </p>
         )}
-        <p className="mt-5 border-t border-line pt-4 text-center text-[11px] leading-5 text-muted">
-          Accounts are stored on the BriefReady server. Passwords are hashed, and a one-time email
-          code is required for every sign-in.
+        <p className="mt-1.5 text-center text-[11px] leading-5 text-muted">
+          By continuing, you agree to our{' '}
+          <a
+            href="/terms"
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold text-teal underline-offset-2 hover:underline"
+          >
+            Terms &amp; Conditions
+          </a>{' '}
+          and{' '}
+          <a
+            href="/privacy"
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold text-teal underline-offset-2 hover:underline"
+          >
+            Privacy Policy
+          </a>
+          .
         </p>
       </div>
     </div>

@@ -17,6 +17,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from kombu.exceptions import OperationalError as KombuOperationalError
 
+from .captcha import (
+    CaptchaVerificationError,
+    captcha_api_endpoint,
+    captcha_configured,
+    verify_captcha,
+)
 from .celery import app as celery_app
 from .emails import send_client_review_status_email, send_welcome_email
 from .models import (
@@ -46,10 +52,11 @@ from .review_sessions import (
     sanitize_session_state,
     save_session_state,
 )
-from .tasks import analyze_request_task
+from .tasks import analyze_request_task, notify_client_review_status_task
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+INVALID_EMAIL_ERROR = 'Email is not valid. Enter an email address like name@example.com.'
 
 
 def _json_response(payload, status=200):
@@ -135,6 +142,38 @@ def _auth_required(request):
     if user is None:
         return None, _error('Sign in to continue.', 401)
     return user, None
+
+
+def _verify_captcha(payload, action):
+    try:
+        verify_captcha(payload.get('captcha_token'), action)
+    except CaptchaVerificationError as exc:
+        logger.info(
+            'CAPTCHA verification rejected action=%s status=%s reason=%s',
+            action,
+            exc.status,
+            exc.code,
+        )
+        return _error(str(exc), exc.status)
+    return None
+
+
+@require_GET
+def captcha_config(request):
+    """Expose only the public Cap widget endpoint; the secret stays server-side."""
+    configured = captcha_configured()
+    return _json_response(
+        {
+            'enabled': configured,
+            'apiEndpoint': captcha_api_endpoint(),
+            'actions': {
+                'signup': 'signup',
+                'login': 'login',
+                'startReview': 'start_review',
+                'requestApproval': 'request_approval',
+            },
+        }
+    )
 
 
 def home(request):
@@ -224,12 +263,12 @@ def register(request):
         return _error('Enter your name to create an account.', 400)
     name = name.strip()[:150]
     if not isinstance(email, str):
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
     email = email.strip().lower()
     try:
         validate_email(email)
     except ValidationError:
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
     if not isinstance(password, str) or len(password) < 6:
         return _error('Password must be at least 6 characters.', 400)
     if confirm_password is not None and confirm_password != password:
@@ -238,6 +277,10 @@ def register(request):
         validate_password(password)
     except ValidationError as exc:
         return _error(' '.join(exc.messages), 400)
+
+    captcha_error = _verify_captcha(payload, 'signup')
+    if captcha_error:
+        return captcha_error
 
     existing = User.objects.filter(email__iexact=email).first() or User.objects.filter(
         username__iexact=email
@@ -289,6 +332,14 @@ def login(request):
     if not isinstance(email, str) or not isinstance(password, str):
         return _error('Enter your email and password.', 400)
     email = email.strip().lower()
+    try:
+        validate_email(email)
+    except ValidationError:
+        return _error(INVALID_EMAIL_ERROR, 400)
+
+    captcha_error = _verify_captcha(payload, 'login')
+    if captcha_error:
+        return captcha_error
 
     user = authenticate(request, username=email, password=password)
     if user is None:
@@ -364,7 +415,7 @@ def resend_otp(request):
     try:
         validate_email(email)
     except ValidationError:
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
 
     user = User.objects.filter(email__iexact=email).first() or User.objects.filter(
         username__iexact=email
@@ -450,12 +501,12 @@ def request_password_reset(request):
 
     email = payload.get('email')
     if not isinstance(email, str):
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
     email = email.strip().lower()
     try:
         validate_email(email)
     except ValidationError:
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
 
     user = User.objects.filter(email__iexact=email, is_active=True).first() or User.objects.filter(
         username__iexact=email, is_active=True
@@ -485,12 +536,12 @@ def reset_password_with_otp(request):
     confirm_password = payload.get('confirm_password')
 
     if not isinstance(email, str):
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
     email = email.strip().lower()
     try:
         validate_email(email)
     except ValidationError:
-        return _error('Enter a valid email address.', 400)
+        return _error(INVALID_EMAIL_ERROR, 400)
     if not isinstance(code, str):
         return _error('Enter the 6-digit verification code.', 400)
     code = code.strip().replace(' ', '')
@@ -1038,6 +1089,16 @@ def client_reviews(request):
         notify_value = False
     revise_requested = payload.get('revise') is True
     link = ClientReviewLink.objects.filter(session_id=session_id).first()
+    creating_request = link is None
+    revising_request = (
+        link is not None
+        and revise_requested
+        and link.status != ClientReviewLink.STATUS_PENDING
+    )
+    if user is None and (creating_request or revising_request):
+        captcha_error = _verify_captcha(payload, 'request_approval')
+        if captcha_error:
+            return captcha_error
     created = False
     revised = False
     if link is None:
@@ -1222,14 +1283,22 @@ def client_review_submit(request, token):
     )
     if link.notify_on_response:
         try:
-            send_client_review_status_email(link)
-        except Exception:
+            notify_client_review_status_task.delay(link.id)
+        except (KombuOperationalError, ConnectionError, OSError):
+            # Keep the notification resilient even if the broker is down:
+            # fall back to sending directly instead of losing the email.
             logger.exception(
-                'Client review status email failed link_id=%s user_id=%s status=%s',
-                link.id,
-                link.user_id,
-                link.status,
+                'Could not enqueue client review status email link_id=%s', link.id
             )
+            try:
+                send_client_review_status_email(link)
+            except Exception:
+                logger.exception(
+                    'Client review status email failed link_id=%s user_id=%s status=%s',
+                    link.id,
+                    link.user_id,
+                    link.status,
+                )
     return _json_response(
         {
             'review': _serialize_client_review(link),
@@ -1253,13 +1322,24 @@ def analyze_request(request):
     if error_response:
         return error_response
 
+    _, user = _resolve_auth(request)
+    if user is None:
+        captcha_error = _verify_captcha(payload, 'start_review')
+        if captcha_error:
+            return captcha_error
+
     try:
         task = analyze_request_task.delay(text)
     except (KombuOperationalError, ConnectionError, OSError):
         logger.exception('Could not enqueue analysis task')
         return _error('The analysis queue is unavailable. Please try again.', 503)
 
-    logger.info('Analysis queued task_id=%s chars=%s', task.id, len(text))
+    logger.info(
+        'Analysis queued task_id=%s chars=%s user_id=%s',
+        task.id,
+        len(text),
+        user.id if user else 'guest',
+    )
     return _json_response({'task_id': task.id, 'status': 'pending'}, status=202)
 
 
